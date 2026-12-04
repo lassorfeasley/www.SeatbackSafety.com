@@ -1,3 +1,4 @@
+import { updateMetadata } from '@/lib/routeMetadata';
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -28,6 +29,12 @@ export const PublicManufacturerDetail: React.FC = () => {
       setLoading(false);
     });
   }, [id]);
+
+  useEffect(() => {
+    if (manufacturer && manufacturer.id === id) updateMetadata('/manufacturers/' + id, {
+      label: manufacturer.name, description: [manufacturer.name, manufacturer.country].filter(Boolean).join(' · ') || undefined,
+    });
+  }, [manufacturer, id]);
 
   useEffect(() => {
     if (!manufacturer) return;

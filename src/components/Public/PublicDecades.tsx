@@ -5,7 +5,7 @@ import { fetchCards, type CardSummary } from '@/lib/safetyCardService';
 import { PublicCardTile } from './PublicCardTile';
 import { useBreadcrumbs, type Breadcrumb } from './BreadcrumbContext';
 
-const DECADES = ['1960', '1970', '1980', '1990', '2000', '2010', '2020'];
+import { decades as DECADES } from '@/lib/archivePages.mjs';
 
 export const PublicDecadesBrowse: React.FC = () => {
   const [cards, setCards] = useState<CardSummary[]>([]);

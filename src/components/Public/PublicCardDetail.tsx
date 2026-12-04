@@ -1,3 +1,5 @@
+import { updateMetadata } from '@/lib/routeMetadata';
+import { cardMetadata } from '@/lib/archivePages.mjs';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Loader2, ArrowLeft, Info, X, ZoomIn, RotateCw, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -108,13 +110,12 @@ export const PublicCardDetail: React.FC = () => {
   }, [id]);
 
   useEffect(() => {
-    if (!card) return;
-    const prev = document.title;
-    document.title = card.title
-      ? `${card.title} — Seatback Safety`
-      : 'Seatback Safety Card';
-    return () => { document.title = prev; };
-  }, [card]);
+    if (!card || card.id !== id) return;
+    updateMetadata('/cards/' + id, cardMetadata({
+      title: card.title, airline: card.airline_name, year: card.published_year,
+      aircraft: card.aircraft_label, image: card.og_url,
+    }));
+  }, [card, id]);
 
   // Set default lightbox side to cover side when card loads
   useEffect(() => {

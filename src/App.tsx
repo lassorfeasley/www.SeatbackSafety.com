@@ -1,3 +1,4 @@
+import { RouteMetadata } from './lib/routeMetadata';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './lib/authContext';
 
@@ -32,6 +33,7 @@ import { AboutPage } from './components/Public/AboutPage';
 function App() {
   return (
     <AuthProvider>
+      <RouteMetadata />
       <Routes>
         {/* Home – no layout chrome */}
         <Route index element={<PublicHome />} />

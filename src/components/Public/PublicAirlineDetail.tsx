@@ -1,3 +1,4 @@
+import { updateMetadata } from '@/lib/routeMetadata';
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -24,6 +25,12 @@ export const PublicAirlineDetail: React.FC = () => {
       setLoading(false);
     });
   }, [id]);
+
+  useEffect(() => {
+    if (airline && airline.id === id) updateMetadata('/airlines/' + id, {
+      label: airline.name, description: airline.description || undefined,
+    });
+  }, [airline, id]);
 
   useEffect(() => {
     if (!airline) return;
