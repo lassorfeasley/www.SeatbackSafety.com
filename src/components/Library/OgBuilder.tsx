@@ -3,23 +3,38 @@ import { Button } from '@/components/ui/button';
 import { Loader2, RefreshCw, X, Layers, ChevronDown, ChevronUp } from 'lucide-react';
 import type { Panel, CoverDesignation } from '@/components/FoldEditor/types';
 
+import { foldedOgLayout, type SecondPanel } from '@/lib/trifoldOg';
+
+function Composition({ layout: g, coverUrl, secondUrl }: {
+  layout: ReturnType<typeof foldedOgLayout>; coverUrl?: string | null; secondUrl?: string | null;
+}) {
+  const at = (x: number, y: number, w: number) => ({ left: x*100+'%', top: y*100+'%', width: w*100+'%', height: g.height*100+'%' });
+  return <>
+    <div className="absolute" style={{ ...at(g.left+g.shadow, g.top+g.shadow, g.width), backgroundColor: SHADOW_COLOR }} />
+    {secondUrl && <img src={secondUrl} alt="Second panel" draggable={false} className="absolute pointer-events-none" style={at(g.secondX,g.top,g.secondW)} />}
+    {coverUrl && <img src={coverUrl} alt="Cover panel" draggable={false} className="absolute pointer-events-none" style={at(g.coverX,g.top,g.coverW)} />}
+  </>;
+}
+
 interface OgBuilderProps {
+  composition?: SecondPanel | null;
   id?: string;
   defaultOpen?: boolean;
+  sourcePreview?: string | null;
   panels: Panel[];
   cover: CoverDesignation;
   displayUrls: Record<string, string>;
   ogImageUrl: string | null;
   ogExists: boolean;
   generatingOg: boolean;
-  onGenerate: (secondPanel?: { panelId: string; offsetX: number }) => void;
+  onGenerate: (secondPanel?: SecondPanel | null) => void;
 }
 
 const BG_COLOR = '#ebeaef';
 const SHADOW_COLOR = '#a8a7b2';
 
 export const OgBuilder: React.FC<OgBuilderProps> = ({
-  id, defaultOpen, panels, cover, displayUrls, ogImageUrl, ogExists, generatingOg, onGenerate,
+  id, composition, defaultOpen, sourcePreview, panels, cover, displayUrls, ogImageUrl, ogExists, generatingOg, onGenerate,
 }) => {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [secondPanelId, setSecondPanelId] = useState<string | null>(null);
@@ -78,10 +93,13 @@ export const OgBuilder: React.FC<OgBuilderProps> = ({
     img.src = secondUrl;
   }, [secondUrl]);
 
-  const panelH = 0.75;
-  const coverW = panelH * coverAspect;
-  const secondW = secondPanel ? panelH * secondAspect : 0;
-  const maxShift = (coverW + secondW) / 2;
+  const draftLayout = foldedOgLayout(coverAspect, secondAspect, offsetX);
+  const maxShift = (draftLayout.coverW + draftLayout.secondW) / 2;
+  const activeSecond = composition && panels.find(p => p.id === composition.panelId);
+  const inlineLayout = activeSecond && coverPanel && composition ? foldedOgLayout(
+    coverPanel.width_px && coverPanel.height_px ? coverPanel.width_px / coverPanel.height_px : coverAspect,
+    activeSecond.width_px && activeSecond.height_px ? activeSecond.width_px / activeSecond.height_px : secondAspect,
+    composition.offsetX) : null;
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (!secondPanel) return;
@@ -112,14 +130,14 @@ export const OgBuilder: React.FC<OgBuilderProps> = ({
   }, [maxShift]);
 
   const handleRegenerate = useCallback(() => {
-    onGenerate();
-  }, [onGenerate]);
+    onGenerate(composition);
+  }, [onGenerate, composition]);
 
   const openSecondPanelDialog = useCallback(() => {
-    setSecondPanelId(null);
-    setOffsetX(0.5);
+    setSecondPanelId(composition?.panelId ?? null);
+    setOffsetX(composition?.offsetX ?? 0.5);
     setDialogOpen(true);
-  }, []);
+  }, [composition]);
 
   const handlePickPanel = useCallback((id: string) => {
     setSecondPanelId(id);
@@ -132,23 +150,6 @@ export const OgBuilder: React.FC<OgBuilderProps> = ({
     }
     setDialogOpen(false);
   }, [secondPanel, offsetX, onGenerate]);
-
-  // Centered composition positions
-  const shadowOff = 0.04;
-  const shiftFrac = secondPanel ? offsetX * maxShift : 0;
-  const rawCoverL = -coverW / 2;
-  const rawCoverR = coverW / 2;
-  const rawSecondL = secondPanel ? shiftFrac - secondW / 2 : rawCoverL;
-  const rawSecondR = secondPanel ? shiftFrac + secondW / 2 : rawCoverR;
-  const compL = Math.min(rawCoverL, rawSecondL);
-  const compR = Math.max(rawCoverR, rawSecondR);
-  const compW = compR - compL;
-  const compCenter = (compL + compR) / 2;
-  const centerShift = 0.5 - compCenter;
-  const coverLeft = centerShift + rawCoverL;
-  const secondLeft = secondPanel ? centerShift + rawSecondL : 0;
-  const shadowLeft = centerShift + compL;
-  const topY = 0.5 - (panelH + shadowOff) / 2;
 
   const secondPanelLabel = secondPanel
     ? `${secondPanel.side === 'front' ? 'Front' : 'Back'} ${secondPanel.panel_index + 1}`
@@ -185,9 +186,11 @@ export const OgBuilder: React.FC<OgBuilderProps> = ({
                 className="h-7 px-2 text-xs gap-1.5"
               >
                 <Layers className="h-3 w-3" />
-                With second panel
+                {composition ? 'Position second panel' : 'With second panel'}
               </Button>
             )}
+            {composition && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={generatingOg}
+              onClick={() => onGenerate(null)}>Cover only</Button>}
             <Button
               variant="outline"
               size="sm"
@@ -208,6 +211,12 @@ export const OgBuilder: React.FC<OgBuilderProps> = ({
           </div>
         ) : ogExists && ogImageUrl ? (
           <img src={ogImageUrl} alt="Generated Open Graph image" className="w-full h-auto" />
+        ) : inlineLayout && activeSecond ? (
+          <div className="relative aspect-square overflow-hidden bg-[#ebeaef]">
+            <Composition layout={inlineLayout} coverUrl={coverUrl} secondUrl={displayUrls[activeSecond.id] || activeSecond.thumbnail_url} />
+          </div>
+        ) : sourcePreview ? (
+          <div className="aspect-square bg-[#ebeaef] p-8"><img src={sourcePreview} alt="Cover preview" className="h-full w-full object-contain" /></div>
         ) : (
           <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
             No OG image yet
@@ -323,48 +332,7 @@ export const OgBuilder: React.FC<OgBuilderProps> = ({
                   }}
                   onMouseDown={handleMouseDown}
                 >
-                  <div
-                    className="absolute"
-                    style={{
-                      left: `${(shadowLeft + shadowOff) * 100}%`,
-                      top: `${(topY + shadowOff) * 100}%`,
-                      width: `${compW * 100}%`,
-                      height: `${panelH * 100}%`,
-                      backgroundColor: SHADOW_COLOR,
-                    }}
-                  />
-
-                  {secondUrl && (
-                    <img
-                      src={secondUrl}
-                      alt="Second panel"
-                      className="absolute pointer-events-none"
-                      style={{
-                        left: `${secondLeft * 100}%`,
-                        top: `${topY * 100}%`,
-                        width: `${secondW * 100}%`,
-                        height: `${panelH * 100}%`,
-                        objectFit: 'cover',
-                      }}
-                      draggable={false}
-                    />
-                  )}
-
-                  {coverUrl && (
-                    <img
-                      src={coverUrl}
-                      alt="Cover panel"
-                      className="absolute pointer-events-none"
-                      style={{
-                        left: `${coverLeft * 100}%`,
-                        top: `${topY * 100}%`,
-                        width: `${coverW * 100}%`,
-                        height: `${panelH * 100}%`,
-                        objectFit: 'cover',
-                      }}
-                      draggable={false}
-                    />
-                  )}
+                  <Composition layout={draftLayout} coverUrl={coverUrl} secondUrl={secondUrl} />
 
                   <div className="absolute bottom-2 left-0 right-0 text-center">
                     <span className="text-[10px] text-muted-foreground/60 bg-white/60 px-2 py-0.5 rounded">

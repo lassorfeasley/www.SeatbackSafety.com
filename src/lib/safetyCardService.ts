@@ -1,3 +1,4 @@
+import { startUploadOrientation } from './scanOrientationQueue';
 import { supabase } from './supabase';
 import { extractCropWithRotation } from '@/components/PanelCropper/utils';
 import type { WizardState, LibraryImage } from '@/components/Wizard/types';
@@ -6,6 +7,7 @@ import type { Panel, Crease, CoverDesignation, Side } from '@/components/FoldEdi
 // ─── Shared Types ────────────────────────────────────────────────
 
 export interface CardSummary {
+  wizard_step?: number | null;
   id: string;
   title: string | null;
   panel_count: number | null;
@@ -59,8 +61,10 @@ export interface DetailProvenanceEntry {
   platform_listing_url: string | null;
   price_paid_usd: number | null;
   shipping_cost_usd: number | null;
+  tax_usd: number | null;
   lot_size: number | null;
   condition_at_acquisition: string | null;
+  invoice_number: string | null;
   order_number: string | null;
   order_date: string | null;
   currency: string | null;
@@ -89,6 +93,7 @@ export interface DetailAircraftEntry {
 }
 
 export interface CardDetailData {
+  wizard_step?: number | null;
   id: string;
   title: string | null;
   panel_count: number | null;
@@ -718,7 +723,7 @@ export async function fetchCards(opts?: { includeUnpublished?: boolean }): Promi
   const { data: cards, error } = await supabase
     .from('safety_cards')
     .select(`
-      id, title, panel_count, cover_spread_index, cover_side, is_booklet, card_mode, created_at, published_year, airline_id, language,
+      id, wizard_step, title, panel_count, cover_spread_index, cover_side, is_booklet, card_mode, created_at, published_year, airline_id, language,
       airlines ( name, airline_countries ( country_name ) ),
       aircraft_variants ( name, aircraft_models ( name, aircraft_manufacturers ( name ) ) ),
       card_aircraft ( sort_order,
@@ -817,6 +822,7 @@ export async function fetchCards(opts?: { includeUnpublished?: boolean }): Promi
 
     return {
       id: card.id as string,
+      wizard_step: card.wizard_step as number | null,
       title: card.title as string | null,
       panel_count: card.panel_count as number | null,
       created_at: card.created_at as string,
@@ -833,7 +839,7 @@ export async function fetchCards(opts?: { includeUnpublished?: boolean }): Promi
       languages,
       airline_countries: airlineCountries,
     };
-  }).filter((c) => opts?.includeUnpublished || c.thumbnail_url || c.og_url);
+  }).filter((c) => opts?.includeUnpublished || (!c.wizard_step && (c.thumbnail_url || c.og_url)));
 }
 
 export async function fetchCardDetail(cardId: string): Promise<CardDetailData | null> {
@@ -841,7 +847,7 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
     supabase
       .from('safety_cards')
       .select(`
-        id, title, panel_count, crop_width, crop_height,
+        id, wizard_step, title, panel_count, crop_width, crop_height,
         cover_spread_index, cover_side, pivot_index, is_booklet, card_mode, is_irregular, created_at,
         published_year, revision, language, notes, airline_id,
         airlines ( name, logo_path ),
@@ -872,8 +878,8 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
       .select(`
         id, source, acquired_date, notes,
         seller_name, platform, platform_listing_url,
-        price_paid_usd, shipping_cost_usd, lot_size, condition_at_acquisition,
-        order_number, order_date, currency, price_original,
+        price_paid_usd, shipping_cost_usd, tax_usd, lot_size, condition_at_acquisition,
+        invoice_number, order_number, order_date, currency, price_original,
         card_documents ( id, file_path, original_filename, mime_type, file_size_bytes, label )
       `)
       .eq('card_id', cardId)
@@ -1098,8 +1104,10 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
     platform_listing_url: string | null;
     price_paid_usd: number | null;
     shipping_cost_usd: number | null;
+    tax_usd: number | null;
     lot_size: number | null;
     condition_at_acquisition: string | null;
+    invoice_number: string | null;
     order_number: string | null;
     order_date: string | null;
     currency: string | null;
@@ -1125,8 +1133,10 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
       platform_listing_url: p.platform_listing_url ?? null,
       price_paid_usd: p.price_paid_usd ?? null,
       shipping_cost_usd: p.shipping_cost_usd ?? null,
+      tax_usd: p.tax_usd ?? null,
       lot_size: p.lot_size ?? null,
       condition_at_acquisition: p.condition_at_acquisition ?? null,
+      invoice_number: p.invoice_number ?? null,
       order_number: p.order_number ?? null,
       order_date: p.order_date ?? null,
       currency: p.currency ?? null,
@@ -1187,6 +1197,7 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
 
   return {
     id: card.id,
+    wizard_step: card.wizard_step,
     title: card.title,
     panel_count: card.panel_count,
     crop_width: card.crop_width,
@@ -1367,6 +1378,8 @@ export interface CropEditPanel {
 }
 
 export interface CropEditData {
+  savedSlots: Record<string, { id: string; paths: string[] }>;
+  cover: CoverDesignation;
   panelCount: number;
   cropWidth: number | null;
   cropHeight: number | null;
@@ -1380,11 +1393,11 @@ export async function fetchCardForCropEditing(cardId: string): Promise<CropEditD
   const { data: card, error } = await supabase
     .from('safety_cards')
     .select(`
-      panel_count, crop_width, crop_height, is_booklet,
+      panel_count, crop_width, crop_height, is_booklet, cover_spread_index, cover_side,
       card_sides (
         id, side,
         card_panels (
-          panel_index,
+          id, panel_index,
           panel_crops ( scan_id, x, y, width, height, rotation_deg ),
           panel_images ( variant, file_path )
         )
@@ -1416,18 +1429,21 @@ export async function fetchCardForCropEditing(cardId: string): Promise<CropEditD
 
   const sideIds: Record<string, string> = {};
   const panels: CropEditPanel[] = [];
+  const savedSlots: CropEditData['savedSlots'] = {};
 
   for (const side of (card.card_sides ?? []) as Array<{
     id: string;
     side: string;
     card_panels: Array<{
-      panel_index: number;
+      id: string; panel_index: number;
       panel_crops: Array<{ scan_id: string; x: number; y: number; width: number; height: number; rotation_deg: number }>;
       panel_images: Array<{ variant: string; file_path: string }>;
     }>;
   }>) {
     sideIds[side.side] = side.id;
     for (const panel of side.card_panels ?? []) {
+      savedSlots[`${side.side}:${panel.panel_index}`] = { id: panel.id,
+        paths: (panel.panel_images ?? []).map(i => i.file_path) };
       const crop = panel.panel_crops?.[0];
       if (!crop) continue;
       const thumb = panel.panel_images?.find((i) => i.variant === 'thumbnail');
@@ -1446,6 +1462,8 @@ export async function fetchCardForCropEditing(cardId: string): Promise<CropEditD
   }
 
   return {
+    savedSlots,
+    cover: { spreadIndex: card.cover_spread_index ?? 0, side: card.cover_side === 'back' ? 'back' : 'front' },
     panelCount: card.panel_count as number ?? 0,
     cropWidth: card.crop_width as number | null,
     cropHeight: card.crop_height as number | null,
@@ -1457,6 +1475,64 @@ export async function fetchCardForCropEditing(cardId: string): Promise<CropEditD
 }
 
 // ─── Update Card Panels (Crop Editing) ────────────────────────────
+
+export async function saveReviewedPanels(
+  cardId: string, state: WizardState, baseline: CropEditData, onProgress: ProgressCallback
+): Promise<{ success: boolean; error?: string }> {
+  const bucket = supabase.storage.from('derivatives');
+  const staged: string[] = [];
+  let commitSent = false;
+  try {
+    const dirty = state.slots.filter(s => s.dirty);
+    const changes = [];
+    for (const [index, slot] of dirty.entries()) {
+      const previous = baseline.savedSlots[`${slot.side}:${slot.panelIndex}`];
+      const expected = { index: slot.panelIndex, side: slot.side, expectedId: previous?.id ?? null,
+        expectedPaths: previous?.paths ?? [] };
+      const region = slot.cropRegion;
+      if (!region || !slot.imageId) {
+        changes.push({ ...expected, crop: null });
+        continue;
+      }
+      onProgress({ stage: 'Rendering reviewed panels', current: index + 1, total: dirty.length });
+      const source = state.images.find(img => img.id === slot.imageId);
+      if (!source) throw new Error('A source scan is missing.');
+      const img = await loadImage(source.imageUrl);
+      const prefix = `${cardId}/${crypto.randomUUID()}`;
+      const images = [];
+      for (const [variant, targetWidth, quality] of [
+        ['full', undefined, .92], ['display', 800, .85], ['thumbnail', 300, .8]
+      ] as const) {
+        const blob = await extractCropWithRotation(img, region, slot.rotation, { targetWidth, quality });
+        const dims = await blobDimensions(blob);
+        const path = `${prefix}_${variant}.jpg`;
+        staged.push(path);
+        const { error } = await bucket.upload(path, blob, { contentType: 'image/jpeg' });
+        if (error) throw new Error(error.message);
+        images.push({ variant, width_px: dims.width, height_px: dims.height, file_path: path });
+      }
+      changes.push({ ...expected, images, crop: { scan_id: slot.imageId, x: Math.round(region.x),
+        y: Math.round(region.y), width: Math.round(region.width), height: Math.round(region.height),
+        rotation_deg: slot.rotation } });
+    }
+    commitSent = true;
+    const { data, error } = await supabase.rpc('save_reviewed_panels', { p_card: cardId,
+      p_expected_count: baseline.panelCount, p_changes: changes,
+      p_layout: { panel_count: state.panelCount, is_booklet: state.isBooklet, cover_side: state.cover.side,
+        cover_spread_index: state.cover.spreadIndex, crop_width: state.cropWidth, crop_height: state.cropHeight } });
+    if (error) {
+      // A PostgreSQL error means rollback. A network error leaves commit status unknown.
+      if (/^[0-9A-Z]{5}$/.test(error.code ?? '')) commitSent = false;
+      throw new Error(error.message);
+    }
+    const obsolete = (data as string[] ?? []).filter(path => path.startsWith(cardId + '/'));
+    if (obsolete.length) await bucket.remove(obsolete).catch(() => undefined);
+    return { success: true };
+  } catch (err) {
+    if (!commitSent && staged.length) await bucket.remove(staged).catch(() => undefined);
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 export async function updateCardPanels(
   cardId: string,
@@ -1668,6 +1744,7 @@ export async function deleteCard(cardId: string): Promise<{ success: boolean; er
 // ─── Add / Delete Provenance ──────────────────────────────────────
 
 export interface AddDocumentInput {
+  id?: string;
   file: File;
   originalFilename: string;
   mimeType: string;
@@ -1683,16 +1760,16 @@ async function uploadDocuments(
   docs: AddDocumentInput[]
 ): Promise<{ success: boolean; error?: string }> {
   for (const doc of docs) {
-    const docId = crypto.randomUUID();
+    const docId = doc.id ?? crypto.randomUUID();
     const ext = doc.originalFilename.split('.').pop()?.toLowerCase() || 'bin';
     const docPath = `${cardId}/${docId}.${ext}`;
 
     const { error: uploadErr } = await supabase.storage
       .from('documents')
-      .upload(docPath, doc.file, { contentType: doc.mimeType || 'application/octet-stream' });
+      .upload(docPath, doc.file, { contentType: doc.mimeType || 'application/octet-stream', upsert: !!doc.id });
     if (uploadErr) return { success: false, error: `Upload failed: ${uploadErr.message}` };
 
-    const { error: insertErr } = await supabase.from('card_documents').insert({
+    const { error: insertErr } = await supabase.from('card_documents').upsert({
       id: docId,
       card_id: cardId,
       [parentField]: parentId,
@@ -1717,8 +1794,10 @@ export interface ProvenanceInput {
   platformListingUrl?: string | null;
   pricePaidUsd?: number | null;
   shippingCostUsd?: number | null;
+  taxUsd?: number | null;
   lotSize?: number | null;
   conditionAtAcquisition?: string | null;
+  invoiceNumber?: string | null;
   orderNumber?: string | null;
   orderDate?: string | null;
   currency?: string | null;
@@ -1728,9 +1807,11 @@ export interface ProvenanceInput {
 export async function addProvenanceEntry(
   cardId: string,
   entry: ProvenanceInput,
-  documents?: AddDocumentInput[]
+  documents?: AddDocumentInput[],
+  entryId?: string
 ): Promise<{ success: boolean; error?: string }> {
-  const { data, error } = await supabase.from('card_provenance').insert({
+  const { data, error } = await supabase.from('card_provenance').upsert({
+    ...(entryId ? { id: entryId } : {}),
     card_id: cardId,
     source: entry.source || null,
     acquired_date: entry.acquiredDate || null,
@@ -1740,8 +1821,10 @@ export async function addProvenanceEntry(
     platform_listing_url: entry.platformListingUrl || null,
     price_paid_usd: entry.pricePaidUsd ?? null,
     shipping_cost_usd: entry.shippingCostUsd ?? null,
+    ...(entry.taxUsd !== undefined ? { tax_usd: entry.taxUsd } : {}),
     lot_size: entry.lotSize ?? null,
     condition_at_acquisition: entry.conditionAtAcquisition || null,
+    ...(entry.invoiceNumber !== undefined ? { invoice_number: entry.invoiceNumber } : {}),
     order_number: entry.orderNumber || null,
     order_date: entry.orderDate || null,
     currency: entry.currency || null,
@@ -1769,8 +1852,10 @@ export async function updateProvenanceEntry(
     platform_listing_url: entry.platformListingUrl || null,
     price_paid_usd: entry.pricePaidUsd ?? null,
     shipping_cost_usd: entry.shippingCostUsd ?? null,
+    ...(entry.taxUsd !== undefined ? { tax_usd: entry.taxUsd } : {}),
     lot_size: entry.lotSize ?? null,
     condition_at_acquisition: entry.conditionAtAcquisition || null,
+    ...(entry.invoiceNumber !== undefined ? { invoice_number: entry.invoiceNumber } : {}),
     order_number: entry.orderNumber || null,
     order_date: entry.orderDate || null,
     currency: entry.currency || null,
@@ -1837,10 +1922,10 @@ export async function deletePriceObservation(
 
 // ─── Create Blank Card ───────────────────────────────────────────
 
-export async function createBlankCard(): Promise<{ cardId: string | null; error?: string }> {
+export async function createBlankCard(format?: { panelCount: number; mode: string; booklet: boolean }): Promise<{ cardId: string | null; error?: string }> {
   const { data: card, error: cardErr } = await supabase
     .from('safety_cards')
-    .insert({ panel_count: 3 })
+    .insert(format ? { panel_count: format.panelCount, card_mode: format.mode, is_booklet: format.booklet, wizard_step: 2 } : { panel_count: 3 })
     .select('id')
     .single();
 
@@ -1869,15 +1954,28 @@ export async function createBlankCard(): Promise<{ cardId: string | null; error?
 
 export async function uploadScansToCard(
   cardId: string,
-  files: File[]
+  files: File[],
+  onUploaded?: (scan: Omit<ScanInfo, 'url' | 'thumbnailUrl' | 'sort_order'>, file: File) => void
 ): Promise<{ success: boolean; error?: string }> {
-  for (const file of files) {
+  const scans = files.map(file => {
+    const scanId = crypto.randomUUID();
+    startUploadOrientation(scanId, file);
+    return { scanId, file };
+  });
+  for (const { scanId, file } of scans) {
     const sha256 = await computeSha256(file);
     const ext = fileExtension(file);
-    const scanId = crypto.randomUUID();
     const storagePath = `${cardId}/${scanId}.${ext}`;
 
-    const img = await loadImage(URL.createObjectURL(file));
+    const localUrl = URL.createObjectURL(file);
+    let img: HTMLImageElement;
+    try {
+      img = await loadImage(localUrl);
+    } catch {
+      return { success: false, error: `Could not decode ${file.name}. Try a PNG or JPEG scan.` };
+    } finally {
+      URL.revokeObjectURL(localUrl);
+    }
     const width = img.naturalWidth;
     const height = img.naturalHeight;
 
@@ -1889,22 +1987,15 @@ export async function uploadScansToCard(
       return { success: false, error: `Upload failed: ${uploadErr.message}` };
     }
 
-    const { error: dbErr } = await supabase.from('card_scans').insert({
-      id: scanId,
-      card_id: cardId,
-      dpi: 600,
-      width_px: width,
-      height_px: height,
-      file_path: storagePath,
-      original_filename: file.name,
-      mime_type: file.type,
-      file_size_bytes: file.size,
-      sha256_hash: sha256,
-    });
-
+    const scan = {
+      id: scanId, side: null, dpi: 600, width_px: width, height_px: height,
+      file_path: storagePath, original_filename: file.name, mime_type: file.type, file_size_bytes: file.size,
+    };
+    const { error: dbErr } = await supabase.from('card_scans').insert({ ...scan, card_id: cardId, sha256_hash: sha256 });
     if (dbErr) {
       return { success: false, error: `DB insert failed: ${dbErr.message}` };
     }
+    onUploaded?.(scan, file);
   }
 
   return { success: true };

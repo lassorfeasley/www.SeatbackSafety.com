@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchCardDetail, type CardDetailData } from '@/lib/safetyCardService';
 import { Loader2, ArrowLeft, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -36,6 +36,8 @@ const PRINT_STYLES = `
 export const PrintLabel: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const added = params.get('added') === '1';
   const [card, setCard] = useState<CardDetailData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -94,18 +96,23 @@ export const PrintLabel: React.FC = () => {
       <div className="label-toolbar sticky top-0 z-10 bg-card border-b px-6 py-3 flex items-center gap-3">
         <button
           onClick={() => {
-            if (window.opener) {
+            if (!added && window.opener) {
               window.close();
             } else {
-              navigate(`/admin/cards/${id}`);
+              navigate(`/admin/cards/${id}`, { replace: added });
             }
           }}
           className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back
+          {added ? 'Done' : 'Back'}
         </button>
-        <div className="flex-1" />
+        <div className="flex-1 text-sm" role="status">{added && 'Card added'}</div>
+        {added && (
+          <Button variant="outline" size="sm" onClick={() => navigate('/admin/cards/new')}>
+            Add another card
+          </Button>
+        )}
         <Button size="sm" onClick={() => window.print()} className="gap-1.5">
           <Printer className="h-4 w-4" />
           Print

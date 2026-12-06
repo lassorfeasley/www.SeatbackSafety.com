@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { facesInScanName } from '../src/lib/scanFaces.ts';
+import { sendScanFiles } from '../ops/scanner/localScanner.ts';
+
+test('only an accepted scan batch returns files, with page order and bytes intact', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'seatback-scanner-test-'));
+  const server = createServer((_, res) => sendScanFiles(dir, res).catch(() => res.writeHead(500).end()));
+  try {
+    await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    const url = 'http://127.0.0.1:' + server.address().port;
+    await writeFile(path.join(dir, 'scan-0002.png'), 'second');
+    await writeFile(path.join(dir, 'scan-0001.jpg'), 'first');
+    assert.equal((await fetch(url)).status, 204);
+    await writeFile(path.join(dir, 'complete'), '');
+    const pages = (await (await fetch(url)).formData()).getAll('scan');
+    assert.deepEqual(pages.map(p => [p.name, p.type]), [['scan-0001.jpg', 'image/jpeg'], ['scan-0002.png', 'image/png']]);
+    assert.deepEqual(await Promise.all(pages.map(p => p.text())), ['first', 'second']);
+    await writeFile(path.join(dir, 'faces.json'), JSON.stringify({'scan-0001.jpg':[3,2,1,-2,-1], 'scan-0002.png':[]}));
+    const tagged = (await (await fetch(url)).formData()).getAll('scan');
+    assert.equal(facesInScanName(tagged[0].name), 'Front 1-3; Back 1-2');
+    assert.equal(tagged[1].name, 'scan-0002.png');
+    assert.equal(await tagged[0].text(), 'first');
+  } finally {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

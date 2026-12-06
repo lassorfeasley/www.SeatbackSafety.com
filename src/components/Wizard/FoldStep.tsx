@@ -1,4 +1,5 @@
 import React, { useMemo, useCallback } from 'react';
+import { isTrifold, matchesFolder } from './foldPresets';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, Download, Save, Loader2, Star, Anchor, BookOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -15,6 +16,8 @@ export const FoldStep: React.FC<FoldStepProps> = ({
   cover,
   pivotIndex,
   isBooklet,
+  onApplyFolder,
+  suggestedCover,
   onBookletChange,
   onCreaseChange,
   onSequenceChange,
@@ -29,6 +32,9 @@ export const FoldStep: React.FC<FoldStepProps> = ({
   hideExport,
 }) => {
   const effectivePivot = pivotIndex ?? derivePivot(cover.spreadIndex, panelCount);
+
+  const trifold = isTrifold(panelCount, isBooklet);
+  const folderActive = trifold && matchesFolder({ cover, pivotIndex, creases });
 
   const panels: Panel[] = useMemo(() => {
     return slots.map((slot) => ({
@@ -103,14 +109,26 @@ export const FoldStep: React.FC<FoldStepProps> = ({
     <div className="flex flex-col h-full p-6 gap-4">
       <div className="flex items-center gap-3 flex-shrink-0">
         <div className="flex-1">
-          <h3 className="text-2xl font-semibold tracking-tight">
+          <div className="flex items-center gap-2"><h3 className="text-2xl font-semibold tracking-tight">
             {isBooklet ? 'Booklet Structure' : 'Fold Structure'}
           </h3>
+            {trifold && <button type="button" aria-pressed={folderActive} onClick={onApplyFolder}
+              title="Apply the Folder trifold preset"
+              className={cn('!rounded-full border px-2.5 py-0.5 text-xs font-medium',
+                folderActive ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>
+              Folder
+            </button>}
+          </div>
           <p className="text-sm text-muted-foreground mt-1">
             {isBooklet
               ? 'This card is a booklet — pages flip at the spine.'
               : 'Click a panel to set it as the cover or spine.'}
           </p>
+          {trifold && suggestedCover && !isCover(suggestedCover.spreadIndex, suggestedCover.side) &&
+            <button type="button" className="mt-1 text-xs underline"
+              onClick={() => onCoverChange(suggestedCover.spreadIndex, suggestedCover.side)}>
+              Use AI-suggested cover ({suggestedCover.side} panel {suggestedCover.spreadIndex + 1})
+            </button>}
         </div>
         <button
           type="button"

@@ -75,6 +75,13 @@ export const CropCanvas: React.FC<CropCanvasProps> = ({
     }
   }, [straightenMode]);
 
+  useEffect(() => {
+    setClickCropPoint(null);
+    setClickCropPreview(null);
+    setStraightenPoint1(null);
+    setStraightenPreview(null);
+  }, [rotation, imageUrl]);
+
   const hasLockedDimensions = lockDimensions && lockedWidth != null && lockedHeight != null;
   const hasConstrainedHeight = !hasLockedDimensions && constrainHeight != null && constrainHeight > 0;
   const isBackFace = panelSide === 'back';
@@ -146,17 +153,16 @@ export const CropCanvas: React.FC<CropCanvasProps> = ({
   // ─── Load image ────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!imageUrl) {
-      setImage(null);
-      return;
-    }
+    setImage(null);
+    if (!imageUrl) return;
     const img = new window.Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       setImage(img);
-      onImageLoad({ width: img.width, height: img.height });
+      onImageLoad({ width: img.width, height: img.height }, img);
     };
     img.src = imageUrl;
+    return () => { img.onload = null; };
   }, [imageUrl, onImageLoad]);
 
   // Fit to container only when a NEW image loads (not on rotation changes)
@@ -750,6 +756,9 @@ export const CropCanvas: React.FC<CropCanvasProps> = ({
   return (
     <div
       ref={containerRef}
+      onPointerLeave={() => {
+        if (magnifierWrapRef.current) magnifierWrapRef.current.style.display = 'none';
+      }}
       className="relative w-full h-full overflow-hidden bg-neutral-900"
       tabIndex={0}
     >

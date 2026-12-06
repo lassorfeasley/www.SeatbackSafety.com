@@ -1,3 +1,4 @@
+import { ScanFromDevice } from '@/components/ScanFromDevice';
 import React, { useCallback, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ArrowRight, Upload, X, RotateCw } from 'lucide-react';
@@ -5,7 +6,7 @@ import { ScanEditorModal } from './ScanEditorModal';
 import type { ImageLibraryStepProps } from './types';
 
 export const ImageLibraryStep: React.FC<ImageLibraryStepProps> = ({
-  images,
+  panelCount, booklet, images,
   onAddImages,
   onDeleteImage,
   onRotationChange,
@@ -55,6 +56,8 @@ export const ImageLibraryStep: React.FC<ImageLibraryStepProps> = ({
           Upload all the scan images you have of your safety card. You can use the same image for multiple panel crops.
         </p>
       </div>
+
+      <ScanFromDevice panelCount={panelCount} booklet={booklet} onScans={onAddImages} />
 
       {/* Upload area */}
       <div

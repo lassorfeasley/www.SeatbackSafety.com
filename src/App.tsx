@@ -12,6 +12,7 @@ import { AdminAirlineDetail } from './components/Admin/AdminAirlineDetail';
 import { AdminManufacturers } from './components/Admin/AdminManufacturers';
 import { AdminManufacturerDetail } from './components/Admin/AdminManufacturerDetail';
 import { AdminSocial } from './components/Admin/AdminSocial';
+import { CardIntake } from './components/Wizard/CardIntake';
 import { PrintLabel } from './components/Admin/PrintLabel';
 import { LoginPage } from './components/Auth/LoginPage';
 import { RequireAuth } from './components/Auth/RequireAuth';
@@ -64,6 +65,8 @@ function App() {
         {/* Admin routes (auth required) */}
         <Route path="admin" element={<RequireAuth><AdminLayout /></RequireAuth>}>
           <Route index element={<AdminLibrary />} />
+          <Route path="cards/new" element={<><AdminLibrary /><CardIntake /></>} />
+          <Route path="cards/:id/intake" element={<><AdminLibrary /><CardIntake /></>} />
           <Route path="cards/:id" element={<AdminCardDetail />} />
           <Route path="cards/:id/folds" element={<AdminFoldEditor />} />
           <Route path="airlines" element={<AdminAirlines />} />

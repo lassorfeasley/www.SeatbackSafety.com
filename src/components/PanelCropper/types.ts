@@ -31,7 +31,7 @@ export interface CropCanvasProps {
   onRegionSelect: (id: string | null) => void;
   onRegionDelete: (id: string) => void;
   panelSide?: PanelSide;
-  onImageLoad: (dimensions: ImageDimensions) => void;
+  onImageLoad: (dimensions: ImageDimensions, image: HTMLImageElement) => void;
   onStraighten?: (angleDelta: number) => void;
 }
 

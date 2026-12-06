@@ -8,6 +8,7 @@ export interface AircraftSuggestion {
 }
 
 export interface CardSuggestions {
+  cover_image?: number | null;
   airline: string | null;
   aircraft: AircraftSuggestion[];
   languages: string[];
@@ -57,7 +58,7 @@ async function resizeImageToBase64(
 
 export async function analyzeCardScans(
   imageUrls: string[],
-  opts?: { resizeForAi?: boolean }
+  opts?: { resizeForAi?: boolean; orderedFaces?: boolean }
 ): Promise<{ suggestions?: CardSuggestions; error?: string }> {
   try {
     if (imageUrls.length === 0) {
@@ -73,8 +74,9 @@ export async function analyzeCardScans(
       const base64Images: Array<{ data: string; mediaType: string }> = [];
       for (const url of imageUrls.slice(0, 8)) {
         try {
-          base64Images.push(await resizeImageToBase64(url, AI_MAX_DIMENSION));
+          base64Images.push(await resizeImageToBase64(url, opts.orderedFaces ? 1400 : AI_MAX_DIMENSION));
         } catch {
+          if (opts.orderedFaces) throw new Error('Could not read a face for analysis. Retry when its image is available.');
           /* skip images that fail to load */
         }
       }
@@ -116,6 +118,13 @@ export async function analyzeCardScans(
 // ─── Document Analysis ──────────────────────────────────────────
 
 export interface DocumentExtraction {
+  line_items?: { description: string; price_usd: number | null; price_original: number | null; quantity: number | null }[];
+  invoice_number?: string | null;
+  condition?: string | null;
+  suggested_line?: number | null;
+  tax_usd?: number | null;
+  order_shipping?: number | null;
+  order_tax?: number | null;
   document_type: 'receipt' | 'invoice' | 'listing' | 'auction_record' | 'email' | 'shipping_label' | 'other';
   seller_name: string | null;
   platform: string | null;
@@ -142,7 +151,7 @@ async function fileToBase64(file: File): Promise<{ data: string; mediaType: stri
 }
 
 export async function analyzeDocument(
-  file: File
+  file: File, cardDescription?: string
 ): Promise<{ extraction?: DocumentExtraction; error?: string }> {
   try {
     if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
@@ -165,7 +174,7 @@ export async function analyzeDocument(
     }
 
     const { data, error } = await supabase.functions.invoke('analyze-document', {
-      body,
+      body: { ...body, cardDescription },
     });
 
     if (error) {

@@ -1,3 +1,4 @@
+import { ScanFromDevice } from '@/components/ScanFromDevice';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox';
@@ -31,8 +32,10 @@ import {
 import { cn } from '@/lib/utils';
 import { CardVisualizer3D } from '@/components/FoldEditor/CardVisualizer3D';
 import { BookletVisualizer } from '@/components/FoldEditor/BookletVisualizer';
+import { trifoldSecondPanel, type SecondPanel } from '@/lib/trifoldOg';
 import { generateAndUploadOgImage, generateAndUploadOgFromScan, type OgImageInput } from '@/lib/ogImageGenerator';
 import { OgBuilder } from '@/components/Library/OgBuilder';
+import { ScanLayoutReview } from './ScanLayoutReview';
 import { OgScanCropper } from '@/components/Library/OgScanCropper';
 import { analyzeCardScans, analyzeDocument, type CardSuggestions, type DocumentExtraction } from '@/lib/aiService';
 import { supabase } from '@/lib/supabase';
@@ -187,6 +190,8 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
   const [isEditing, setIsEditing] = useState(!!isNew || !!initialEditing);
   const [saving, setSaving] = useState(false);
   const [uploadingScans, setUploadingScans] = useState(false);
+  const [uploadedBatch, setUploadedBatch] = useState('');
+  const uploadLock = useRef(false);
   const scanFileInputRef = useRef<HTMLInputElement>(null);
   const [editingMetadata, setEditingMetadata] = useState(!!isNew || !!initialEditing);
 
@@ -207,6 +212,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
   const refreshCard = useCallback(async () => {
     const data = await fetchCardDetail(cardId);
     if (data) setCard(data);
+    return data;
   }, [cardId]);
 
   useEffect(() => {
@@ -272,15 +278,21 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
 
   const handleScanUpload = useCallback(async (files: FileList) => {
     const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
-    if (imageFiles.length === 0) return;
+    if (imageFiles.length === 0 || uploadLock.current) return;
+    uploadLock.current = true;
     setUploadingScans(true);
-    const result = await uploadScansToCard(cardId, imageFiles);
-    if (result.success) {
-      await refreshCard();
-    } else {
-      alert(`Upload failed: ${result.error}`);
+    try {
+      const result = await uploadScansToCard(cardId, imageFiles);
+      const updated = await refreshCard();
+      if (!result.success) throw new Error(result.error ?? 'Scan upload failed');
+      if (!updated) throw new Error('Scans uploaded. Reload the card to open the layout editor.');
+      setUploadedBatch(updated.scans.map(s => s.id).sort().join(','));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not upload scans.');
+    } finally {
+      uploadLock.current = false;
+      setUploadingScans(false);
     }
-    setUploadingScans(false);
   }, [cardId, refreshCard]);
 
   const handlePanelCountChange = useCallback(async (count: number) => {
@@ -331,10 +343,12 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
       const genResult = await generateAndUploadOgFromScan(cardId, croppedBlobUrl ?? scan.url);
       if (croppedBlobUrl) URL.revokeObjectURL(croppedBlobUrl);
       if (genResult.success && genResult.localUrl) {
+        setOgChoice({cardId, panel: null});
         ogConfirmedRef.current = true;
         setOgImageUrl(genResult.localUrl);
         setOgExists(true);
       } else if (genResult.success && genResult.url) {
+        setOgChoice({cardId, panel: null});
         ogConfirmedRef.current = true;
         setOgImageUrl(genResult.url + '?t=' + Date.now());
         setOgExists(true);
@@ -397,7 +411,9 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
     img.src = ogImageUrl;
   }, [ogImageUrl]);
 
-  const handleGenerateOg = useCallback(async (secondPanel?: { panelId: string; offsetX: number }) => {
+  const [ogChoice, setOgChoice] = useState<{ cardId: string; panel: SecondPanel | null }>();
+  const ogComposition = ogChoice?.cardId === cardId ? ogChoice.panel : card ? trifoldSecondPanel(card) : undefined;
+  const handleGenerateOg = useCallback(async (secondPanel = ogComposition) => {
     if (!card) return;
     setGeneratingOg(true);
     const input: OgImageInput = {
@@ -406,16 +422,17 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
       cover: card.cover,
       pivotIndex: card.pivotIndex ?? undefined,
       displayUrls: card.displayUrls,
-      secondPanel,
+      secondPanel: secondPanel ?? undefined,
     };
     const result = await generateAndUploadOgImage(cardId, input);
     setGeneratingOg(false);
     if (result.success) {
+      setOgChoice({cardId, panel: secondPanel ?? null});
       ogConfirmedRef.current = true;
       setOgImageUrl(result.localUrl ?? (result.url + '?t=' + Date.now()));
       setOgExists(true);
     }
-  }, [card, cardId]);
+  }, [card, cardId, ogComposition]);
 
   // Auto-generate OG image when returning from fold editor
   const autoOgTriggeredRef = useRef(false);
@@ -488,6 +505,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
   const hasPanels = frontPanels.length > 0 || backPanels.length > 0;
   const hasScans = card.scans.length > 0;
   const isUnstructured = card.card_mode === 'unstructured';
+  const scanBatch = card.scans.map(s => s.id).sort().join(',');
   const currentFormat: 'card' | 'booklet' | 'unstructured' = isUnstructured ? 'unstructured' : card.is_booklet ? 'booklet' : 'card';
   const allCropsComplete = hasPanels && card.panels.length >= panelCount * 2;
   const createdDate = card.created_at
@@ -586,6 +604,11 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
           </div>
         </div>
       </header>
+      {isEditing && !isUnstructured && hasScans && !uploadingScans && (
+        <ScanLayoutReview key={cardId + scanBatch} cardId={cardId} scans={card.scans} savedPanels={card.panels}
+          autoStart={uploadedBatch === scanBatch}
+          onSaved={() => { setUploadedBatch(''); void refreshCard(); }} />
+      )}
 
       <main className="flex-1 min-h-0 overflow-auto">
         <div className="max-w-6xl mx-auto px-6 py-6 flex flex-col gap-8">
@@ -624,6 +647,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
                             </>
                           )}
                         </div>
+                        <ScanFromDevice panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
                         <input
                           ref={scanFileInputRef}
                           type="file"
@@ -816,10 +840,11 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
                           <p className="text-sm font-medium text-muted-foreground">
                             {hasScans ? 'Add more scans' : 'Drop scans here or click to browse'}
                           </p>
-                          <p className="text-xs text-muted-foreground/60 mt-0.5">JPG, PNG, TIFF, or WebP</p>
+                          <p className="text-xs text-muted-foreground/60 mt-0.5">After upload, AI uses previews of all scans to suggest panel crops.</p>
                         </>
                       )}
                     </div>
+                    <ScanFromDevice panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
                     <input
                       ref={scanFileInputRef}
                       type="file"
@@ -1031,6 +1056,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
               {isEditing && card.panels.length > 0 && (
                 <OgBuilder
                   id="og-builder"
+                  composition={ogComposition}
                   defaultOpen={!!autoGenerateOg}
                   panels={card.panels}
                   cover={card.cover}
@@ -2436,8 +2462,8 @@ const ProvenanceCard: React.FC<{
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
 
-  const hasCost = entry.price_paid_usd != null || entry.shipping_cost_usd != null;
-  const totalCost = (entry.price_paid_usd ?? 0) + (entry.shipping_cost_usd ?? 0);
+  const hasCost = entry.price_paid_usd != null || entry.shipping_cost_usd != null || entry.tax_usd != null;
+  const totalCost = (entry.price_paid_usd ?? 0) + (entry.shipping_cost_usd ?? 0) + (entry.tax_usd ?? 0);
   const perCardCost = hasCost && entry.lot_size && entry.lot_size > 1 ? totalCost / entry.lot_size : null;
 
   if (editing) {
@@ -2462,11 +2488,13 @@ const ProvenanceCard: React.FC<{
     { label: 'Source', value: entry.source },
     { label: 'Platform', value: entry.platform ? (PLATFORM_LABELS[entry.platform] ?? entry.platform) : null },
     { label: 'Seller', value: entry.seller_name },
+    { label: 'Invoice #', value: entry.invoice_number },
     { label: 'Order #', value: entry.order_number },
     { label: 'Order Date', value: entry.order_date ? formatDate(entry.order_date) : null },
     { label: 'Delivered', value: entry.acquired_date ? formatDate(entry.acquired_date) : null },
     { label: 'Price Paid', value: priceDisplay },
     { label: 'Shipping', value: entry.shipping_cost_usd != null ? formatUsd(entry.shipping_cost_usd) : null },
+    { label: 'Tax', value: entry.tax_usd != null ? formatUsd(entry.tax_usd) : null },
     { label: 'Per Card', value: perCardCost != null ? `${formatUsd(perCardCost)} (${entry.lot_size} in lot)` : null },
     { label: 'Lot Size', value: !perCardCost && entry.lot_size ? String(entry.lot_size) : null },
     { label: 'Condition', value: entry.condition_at_acquisition ? (CONDITION_LABELS[entry.condition_at_acquisition] ?? entry.condition_at_acquisition) : null },

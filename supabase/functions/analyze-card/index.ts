@@ -8,6 +8,7 @@ const SYSTEM_PROMPT = `You are an expert at identifying airline safety cards. Gi
 
 Return ONLY valid JSON with this exact structure (use null for any field you cannot determine):
 {
+  "cover_image": "1-based index of the most likely front cover among the supplied images, or null if none looks like a cover",
   "airline": "Full airline name" | null,
   "aircraft": [
     { "manufacturer": "e.g. Boeing", "model": "e.g. 737", "variant": "e.g. 800" | null }

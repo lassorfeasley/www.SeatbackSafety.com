@@ -5,7 +5,7 @@ import { fetchCards, type CardSummary } from '@/lib/safetyCardService';
 
 interface LibraryPageProps {
   onNewCard: () => void;
-  onSelectCard: (cardId: string) => void;
+  onSelectCard: (cardId: string, draft?: boolean) => void;
 }
 
 export const LibraryPage: React.FC<LibraryPageProps> = ({ onNewCard, onSelectCard }) => {
@@ -101,7 +101,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({ onNewCard, onSelectCar
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
                   {filteredCards.map((card) => (
-                    <CardTile key={card.id} card={card} onClick={() => onSelectCard(card.id)} />
+                    <CardTile key={card.id} card={card} onClick={() => onSelectCard(card.id, !!card.wizard_step)} />
                   ))}
                 </div>
               )}
@@ -146,6 +146,7 @@ const CardTile: React.FC<{ card: CardSummary; onClick: () => void }> = ({ card, 
           </div>
         )}
       </div>
+      {card.wizard_step && <span className="py-2 text-sm font-medium">Resume draft · Step {card.wizard_step}</span>}
     </button>
   );
 };

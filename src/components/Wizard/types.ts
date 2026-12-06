@@ -74,6 +74,7 @@ export const EMPTY_METADATA: CardMetadata = {
 
 // A scan image in the shared library (not assigned to any panel)
 export interface LibraryImage {
+  orientedPreview?: number;
   id: string;
   imageFile: File | null;
   imageUrl: string;
@@ -91,6 +92,7 @@ export interface PanelSlot {
   cropRegion: CropRegion | null; // the single crop region
   thumbnailUrl: string | null; // generated thumbnail data URL
   rotation: number; // per-slot rotation in degrees (independent of LibraryImage.rotation)
+  suggestion?: 'draft' | 'uncertain';
   dirty?: boolean; // true when crop was modified since last save
   widthPx?: number;  // panel image pixel width (for aspect ratio when cropRegion is null)
   heightPx?: number; // panel image pixel height
@@ -134,6 +136,8 @@ export interface CardInfoStepProps {
 }
 
 export interface ImageLibraryStepProps {
+  panelCount: number;
+  booklet: boolean;
   images: LibraryImage[];
   onAddImages: (files: FileList) => void;
   onDeleteImage: (imageId: string) => void;
@@ -168,10 +172,14 @@ export interface CropStepProps {
   onRotationChange: (imageId: string, rotation: number) => void;
   onBack: () => void;
   onContinue: () => void;
+  onSwap?: (from: PanelSlot, to: PanelSlot) => void;
   continueLabel?: string;
+  requireAll?: boolean;
 }
 
 export interface FoldStepProps {
+  onApplyFolder: () => void;
+  suggestedCover?: CoverDesignation | null;
   panelCount: number;
   slots: PanelSlot[];
   creases: Crease[];

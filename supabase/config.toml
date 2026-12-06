@@ -356,3 +356,7 @@ verify_jwt = false
 # Same pattern: cron calls this weekly to extend the Meta access token.
 [functions.refresh-meta-token]
 verify_jwt = false
+
+# Authenticate using Seatback's admin check inside the function.
+[functions.plan-card-panels]
+verify_jwt = false

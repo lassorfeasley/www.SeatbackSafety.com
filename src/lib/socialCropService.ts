@@ -71,7 +71,7 @@ export async function fetchAllCrops(): Promise<{
     .from('social_crops')
     .select(`
       *,
-      safety_cards(
+      safety_cards!inner(
         title,
         published_year,
         airline:airlines(name),
@@ -82,6 +82,7 @@ export async function fetchAllCrops(): Promise<{
         )
       )
     `)
+    .is('safety_cards.wizard_step', null)
     .order('created_at', { ascending: false });
 
   if (error) return { error: error.message };

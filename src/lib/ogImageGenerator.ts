@@ -1,3 +1,4 @@
+import { foldedOgLayout } from './trifoldOg';
 import { supabase } from './supabase';
 import type { Panel, Crease, CoverDesignation } from '@/components/FoldEditor/types';
 
@@ -78,51 +79,13 @@ export async function generateOgImage(
     if (secondDef && secondUrl) {
       const secondImg = await loadImage(secondUrl);
 
-      const coverW = coverImg.naturalWidth * (targetH / coverImg.naturalHeight);
-      const secondW = secondImg.naturalWidth * (targetH / secondImg.naturalHeight);
-
-      // Scale both panels to fit within the canvas
-      const maxSingleW = OG_SIZE - 2 * SHADOW_OFFSET_X;
-      const coverScale = Math.min(1, maxSingleW / coverW);
-      const secondScale = Math.min(1, maxSingleW / secondW);
-      const scale = Math.min(coverScale, secondScale);
-
-      const cW = coverW * scale;
-      const cH = targetH * scale;
-      const sW = secondW * scale;
-      const sH = targetH * scale;
-
-      // Cover center is at 0; second panel center is shifted by offsetX.
-      const maxShift = (cW + sW) / 2;
-      const shiftPx = secondPanel.offsetX * maxShift;
-
-      // Bounding box relative to cover center
-      const rawCoverL = -cW / 2;
-      const rawCoverR = cW / 2;
-      const rawSecondL = shiftPx - sW / 2;
-      const rawSecondR = shiftPx + sW / 2;
-      const compLeft = Math.min(rawCoverL, rawSecondL);
-      const compRight = Math.max(rawCoverR, rawSecondR);
-      const compW = compRight - compLeft;
-      const compCenter = (compLeft + compRight) / 2;
-
-      // Center the entire composition in the canvas
-      const centerX = OG_SIZE / 2 - compCenter;
-      const coverX = centerX - cW / 2;
-      const secondX = centerX + shiftPx - sW / 2;
-
-      const combinedH = SHADOW_OFFSET_Y + cH;
-      const originY = OG_SIZE / 2 - combinedH / 2;
-
-      // Shadow behind entire composite
-      const shadowL = centerX + compLeft;
+      const g = foldedOgLayout(coverImg.naturalWidth / coverImg.naturalHeight,
+        secondImg.naturalWidth / secondImg.naturalHeight, secondPanel.offsetX);
+      ctx.scale(OG_SIZE, OG_SIZE);
       ctx.fillStyle = SHADOW_COLOR;
-      ctx.fillRect(shadowL + SHADOW_OFFSET_X, originY + SHADOW_OFFSET_Y, compW, cH);
-
-      // Draw second panel first (behind)
-      ctx.drawImage(secondImg, secondX, originY, sW, sH);
-      // Draw cover on top
-      ctx.drawImage(coverImg, coverX, originY, cW, cH);
+      ctx.fillRect(g.left + g.shadow, g.top + g.shadow, g.width, g.height);
+      ctx.drawImage(secondImg, g.secondX, g.top, g.secondW, g.height);
+      ctx.drawImage(coverImg, g.coverX, g.top, g.coverW, g.height);
     } else {
       drawSinglePanel(ctx, coverImg, targetH);
     }
