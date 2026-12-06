@@ -7,12 +7,13 @@ import { checkOrientation, identifyCapturedFile } from '@/lib/scanOrientationQue
 
 interface Props {
   panelCount?: number;
+  associatedFaces: number[];
   booklet?: boolean;
   onScans: (files: FileList) => void | Promise<void>;
   disabled?: boolean;
 }
 
-export function ScanFromDevice({ onScans, disabled, panelCount = 1, booklet = false }: Props) {
+export function ScanFromDevice({ onScans, disabled, associatedFaces, panelCount = 1, booklet = false }: Props) {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -28,7 +29,7 @@ export function ScanFromDevice({ onScans, disabled, panelCount = 1, booklet = fa
     setBusy(true);
     setStatus('Review and approve each side in the Mac scanner window, then choose Add scans to card.');
     const batchId = crypto.randomUUID();
-    const headers = { 'X-Seatback-Scan': '1', 'X-Scan-Batch': batchId, 'X-Panel-Count': String(panelCount), 'X-Booklet': booklet ? '1' : '0' };
+    const headers = { 'X-Seatback-Scan': '1', 'X-Associated-Faces': associatedFaces.join(','), 'X-Scan-Batch': batchId, 'X-Panel-Count': String(panelCount), 'X-Booklet': booklet ? '1' : '0' };
     const pageIds: string[] = [];
     const pageId = (index: number) => pageIds[index] ?? (pageIds[index] = crypto.randomUUID());
     let finished = false;
@@ -55,7 +56,7 @@ export function ScanFromDevice({ onScans, disabled, panelCount = 1, booklet = fa
         if (!response.ok) throw new Error(await response.text() || 'Could not open the scanner.');
         pages = (await response.formData()).getAll('scan');
       } else {
-        pages = await hostedScan(batchId, panelCount, booklet, controller.signal, (i, blob) => {
+        pages = await hostedScan(batchId, panelCount, booklet, associatedFaces, controller.signal, (i, blob) => {
           void checkOrientation(pageId(i), blob).catch(() => {});
         });
         if (!pages.length) { setStatus('Scan cancelled.'); return; }

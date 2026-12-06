@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { facesInScanName } from '../src/lib/scanFaces.ts';
+import { associatedScanFaces, facesInScanName } from '../src/lib/scanFaces.ts';
 import { sendScanFiles } from '../ops/scanner/localScanner.ts';
 
 test('only an accepted scan batch returns files, with page order and bytes intact', async () => {
@@ -29,4 +29,9 @@ test('only an accepted scan batch returns files, with page order and bytes intac
     server.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('face diagram combines tagged scans and saved crops, including mirrored back faces', () => {
+  assert.deepEqual(associatedScanFaces(['scan-0001.jpg', 'scan-0002 [Front 1,3-4; Back 1-2].png', null],
+    [{ side: 'front', panel_index: 0 }, { side: 'back', panel_index: 2 }]), [1, -3, 3, 4, -1, -2]);
 });

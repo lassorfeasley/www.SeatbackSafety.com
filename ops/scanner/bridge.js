@@ -18,6 +18,7 @@ if (openerWindow && allowed.includes(origin) && /^[a-f0-9-]{36}$/.test(batch || 
       if (e.data?.type === 'close') { cancel(); window.close(); }
     };
     const headers = { 'X-Seatback-Scan': '1', 'X-Scan-Batch': batch,
+      'X-Associated-Faces': (event.data.associatedFaces ?? []).join(','),
       'X-Panel-Count': String(event.data.count), 'X-Booklet': event.data.booklet ? '1' : '0' };
     const options = { method: 'POST', headers, signal: controller.signal };
     let finished = false;

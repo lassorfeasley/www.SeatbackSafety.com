@@ -136,6 +136,7 @@ export interface CardInfoStepProps {
 }
 
 export interface ImageLibraryStepProps {
+  associatedFaces: number[];
   panelCount: number;
   booklet: boolean;
   images: LibraryImage[];

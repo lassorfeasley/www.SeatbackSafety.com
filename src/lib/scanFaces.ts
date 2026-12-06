@@ -17,3 +17,21 @@ export function scanFaceLabel(faces: number[]) {
 export function facesInScanName(name: string) {
   return /^scan-\d+ \[((?:Front|Back) [\d,;-]+(?:; Back [\d,-]+)?)\]\.(?:jpg|png)$/i.exec(name)?.[1];
 }
+
+// Combine saved panel crops with the face tags carried by approved source scans.
+export function associatedScanFaces(names: (string | null)[], panels: { side: string; panel_index: number }[]) {
+  const faces = new Set(panels.map(panel => (panel.side === 'back' ? -1 : 1) * (panel.panel_index + 1)));
+  for (const name of names) {
+    const label = facesInScanName(name ?? '');
+    if (!label) continue;
+    for (const side of label.split('; ')) {
+      const [direction, numbers] = side.split(' ');
+      for (const range of numbers.split(',')) {
+        const [first, last = first] = range.split('-').map(Number);
+        if (!(first >= 1 && last <= 128 && first <= last)) continue;
+        for (let n = first; n <= last; n++) faces.add(direction === 'Back' ? -n : n);
+      }
+    }
+  }
+  return [...faces];
+}

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { Server, IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -78,6 +78,9 @@ export function scannerHandler(
     try {
       directory = await mkdtemp(path.join(tmpdir(), 'seatback-scan-'));
       const count = Number(req.headers['x-panel-count'] ?? 1);
+      const associated = String(req.headers['x-associated-faces'] ?? '').split(',').map(Number)
+        .filter(n => Number.isInteger(n) && n !== 0 && Math.abs(n) <= Math.min(count, 128));
+      await writeFile(path.join(directory, 'associated-faces.json'), JSON.stringify([...new Set(associated)]));
       const id = req.headers['x-scan-batch'];
       if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) batch = { id, directory };
       await start(directory, String(Number.isInteger(count) && count >= 1 && count <= 128 ? count : 1),
@@ -108,6 +111,7 @@ export function localScanner(): Plugin {
         const sources = ['ScanCard.m', 'ScanAreaView.m'].map(name => path.join(server.config.root, 'ops/scanner', name));
         await run('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-framework', 'Cocoa', '-framework', 'Quartz',
           '-framework', 'ImageCaptureCore', '-framework', 'ImageIO', '-framework', 'Vision', ...sources, '-o', helper], { signal });
+        await copyFile(path.join(server.config.root, 'public/logo.png'), path.join(directory, 'logo.png'));
         await run(helper, [directory, count, booklet], { signal });
       }, server.httpServer, message => server.config.logger.error(message)));
     },

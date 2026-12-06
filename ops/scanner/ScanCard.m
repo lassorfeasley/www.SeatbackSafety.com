@@ -4,6 +4,93 @@
 #import <ImageIO/ImageIO.h>
 #import "ScanAreaView.h"
 
+static NSColor *Ink(void) { return [NSColor colorWithSRGBRed:.059 green:.090 blue:.165 alpha:1]; }
+static NSColor *Border(void) { return [NSColor colorWithSRGBRed:.886 green:.910 blue:.941 alpha:1]; }
+static NSColor *Muted(void) { return [NSColor colorWithSRGBRed:.33 green:.39 blue:.47 alpha:1]; }
+static NSFont *Type(CGFloat size, NSFontWeight weight) {
+    NSString *name = weight >= NSFontWeightSemibold ? @"FunnelDisplay-SemiBold" : @"FunnelDisplay-Regular";
+    return [NSFont fontWithName:name size:size] ?: [NSFont systemFontOfSize:size weight:weight];
+}
+
+@interface ScannerButtonCell : NSButtonCell
+@property BOOL primary;
+@property BOOL face;
+@property BOOL associated;
+@end
+@implementation ScannerButtonCell
+- (void)drawWithFrame:(NSRect)frame inView:(NSView *)view {
+    BOOL selected = self.face && self.state == NSControlStateValueOn;
+    if (self.face) {
+        NSRect tile = NSInsetRect(frame, 1, 1);
+        NSColor *red = [NSColor colorWithSRGBRed:.94 green:.27 blue:.27 alpha:1];
+        [(selected ? red : NSColor.whiteColor) setFill];
+        NSRectFill(tile);
+        [(selected ? red : Ink()) setStroke];
+        [NSBezierPath strokeRect:NSInsetRect(tile, .5, .5)];
+        if (self.associated) {
+            NSBezierPath *check = [NSBezierPath bezierPath];
+            CGFloat x = NSMidX(tile), y = NSMidY(tile);
+            CGFloat down = view.isFlipped ? 1 : -1;
+            [check moveToPoint:NSMakePoint(x-5,y)];
+            [check lineToPoint:NSMakePoint(x-1,y+4*down)];
+            [check lineToPoint:NSMakePoint(x+6,y-4*down)];
+            check.lineWidth = 2;
+            [(selected ? NSColor.whiteColor : Ink()) setStroke];
+            [check stroke];
+        }
+        return;
+    }
+    BOOL dark = self.primary;
+    NSColor *fill = dark ? Ink() : NSColor.whiteColor;
+    if (self.highlighted) fill = dark ? Muted() : Border();
+    if (!self.enabled) fill = dark ? [NSColor colorWithWhite:.86 alpha:1] : [NSColor colorWithWhite:.97 alpha:1];
+    [fill setFill];
+    NSRectFill(frame);
+    [(dark ? fill : Border()) setStroke];
+    [NSBezierPath strokeRect:NSInsetRect(frame, .5, .5)];
+    NSColor *text = self.enabled ? (dark ? NSColor.whiteColor : Ink()) : Muted();
+    NSDictionary *attributes = @{NSFontAttributeName: Type(13, NSFontWeightSemibold), NSForegroundColorAttributeName:text};
+    NSSize size = [self.title sizeWithAttributes:attributes];
+    [self.title drawAtPoint:NSMakePoint(round(NSMidX(frame)-size.width/2),round(NSMidY(frame)-size.height/2))
+             withAttributes:attributes];
+}
+@end
+
+static NSButton *Action(NSString *title, id target, SEL action, BOOL primary, BOOL face) {
+    NSButton *button = [NSButton new];
+    ScannerButtonCell *cell = [[ScannerButtonCell alloc] initTextCell:title];
+    [cell setButtonType:face ? NSButtonTypeSwitch : NSButtonTypeMomentaryPushIn];
+    cell.primary = primary;
+    cell.face = face;
+    button.cell = cell;
+    button.title = title;
+    button.target = target;
+    button.action = action;
+    button.focusRingType = NSFocusRingTypeExterior;
+    return button;
+}
+
+static NSTextField *Label(NSString *text, CGFloat size, NSFontWeight weight, NSColor *color, NSRect frame) {
+    NSTextField *label = [NSTextField labelWithString:text];
+    label.font = Type(size, weight);
+    label.textColor = color;
+    label.frame = frame;
+    return label;
+}
+
+static void Surface(NSView *parent, NSRect frame, NSColor *color) {
+    NSView *surface = [[NSView alloc] initWithFrame:frame];
+    surface.wantsLayer = YES;
+    surface.layer.backgroundColor = color.CGColor;
+    [parent addSubview:surface];
+}
+
+@interface ApprovedList : NSView
+@end
+@implementation ApprovedList
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface ScanCard : NSObject <NSApplicationDelegate, NSWindowDelegate, ICDeviceBrowserDelegate, ICScannerDeviceDelegate>
 @property(strong) NSURL *staging;
 @property(strong) NSWindow *window;
@@ -19,6 +106,11 @@
 @property(strong) NSTextField *status;
 @property(strong) NSButton *finish;
 @property NSInteger count;
+@property(strong) NSView *approvedRail;
+@property(strong) NSScrollView *approvedScroll;
+@property(strong) ApprovedList *approvedList;
+@property(strong) NSTextField *approvedTitle;
+@property(strong) NSMutableSet<NSNumber *> *associatedFaces;
 @property NSInteger panelCount;
 @property BOOL booklet;
 @property(strong) NSMutableArray<NSButton *> *faceButtons;
@@ -36,58 +128,164 @@
 @end
 
 @implementation ScanCard
+- (void)updateFaceButton:(NSButton *)button {
+    BOOL associated = [self.associatedFaces containsObject:@(button.tag)];
+    ((ScannerButtonCell *)button.cell).associated = associated;
+    NSString *label = [NSString stringWithFormat:@"%@ %ld", button.tag > 0 ? @"Front" : @"Back", labs(button.tag)];
+    button.toolTip = [label stringByAppendingString:associated ? @" · Has image" : @" · No image yet"];
+    [button setAccessibilityLabel:button.toolTip];
+    button.needsDisplay = YES;
+}
 - (void)addFacePicker:(NSView *)content {
+    NSURL *file = [self.staging URLByAppendingPathComponent:@"associated-faces.json"];
+    NSData *data = file ? [NSData dataWithContentsOfURL:file] : nil;
+    NSArray *initial = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    self.associatedFaces = [NSMutableSet setWithArray:[initial isKindOfClass:NSArray.class] ? initial : @[]];
     self.faceButtons = [NSMutableArray array];
     self.approvedFaces = [NSMutableDictionary dictionary];
-    NSTextField *title = [NSTextField labelWithString:@"Faces in this scan"];
-    title.frame = NSMakeRect(20, 224, 180, 20);
-    [content addSubview:title];
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 151, 660, 71)];
-    scroll.hasHorizontalScroller = self.panelCount * 56 > 590;
+    [content addSubview:Label(@"Faces in this scan", 14, NSFontWeightSemibold, Ink(), NSMakeRect(22,151,240,22))];
+    [content addSubview:Label(@"✓  Has image", 11, NSFontWeightMedium, Muted(), NSMakeRect(156,152,125,18))];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(22,69,388,80)];
+    scroll.hasHorizontalScroller = self.panelCount * 24 + 52 > 388;
     scroll.drawsBackground = NO;
-    NSView *grid = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, MAX(660, 70 + self.panelCount * 56), 54)];
+    NSView *grid = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, MAX(388, 52 + self.panelCount * 24), 62)];
     scroll.documentView = grid;
     [content addSubview:scroll];
     for (NSInteger row = 0; row < 2; row++) {
         NSString *side = row ? @"Back" : @"Front";
-        CGFloat y = row ? 1 : 28;
-        NSTextField *label = [NSTextField labelWithString:side];
-        label.frame = NSMakeRect(0, y, 60, 20);
-        [grid addSubview:label];
+        CGFloat y = row ? 1 : 32;
+        [grid addSubview:Label(side, 12, NSFontWeightMedium, Muted(), NSMakeRect(0, y+4, 50, 18))];
         for (NSInteger column = 0; column < self.panelCount; column++) {
             NSInteger number = row && !self.booklet ? self.panelCount-column : column+1;
-            NSButton *button = [NSButton checkboxWithTitle:[@(number) stringValue] target:nil action:nil];
-            button.frame = NSMakeRect(70+column*56, y, 56, 23);
+            NSButton *button = Action([@(number) stringValue], nil, NULL, NO, YES);
+            button.frame = NSMakeRect(52+column*24, y, 23, 31);
             button.tag = row ? -number : number;
-            [button setAccessibilityLabel:[NSString stringWithFormat:@"%@ %ld", side, (long)number]];
+            [self updateFaceButton:button];
             [grid addSubview:button];
             [self.faceButtons addObject:button];
         }
     }
 }
+- (void)addApprovedRail:(NSView *)content {
+    self.approvedRail = [[NSView alloc] initWithFrame:NSMakeRect(633,181,147,334)];
+    self.approvedRail.wantsLayer = YES;
+    self.approvedRail.layer.backgroundColor = NSColor.whiteColor.CGColor;
+    Surface(self.approvedRail, NSMakeRect(0,0,1,334), Border());
+    self.approvedTitle = Label(@"Approved", 13, NSFontWeightSemibold, Ink(), NSMakeRect(12,301,130,21));
+    [self.approvedRail addSubview:self.approvedTitle];
+    self.approvedScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(8,7,135,286)];
+    self.approvedScroll.hasVerticalScroller = YES;
+    self.approvedScroll.autohidesScrollers = YES;
+    self.approvedScroll.drawsBackground = NO;
+    self.approvedList = [[ApprovedList alloc] initWithFrame:NSMakeRect(0,0,112,286)];
+    self.approvedScroll.documentView = self.approvedList;
+    [self.approvedRail addSubview:self.approvedScroll];
+    self.approvedRail.hidden = YES;
+    [content addSubview:self.approvedRail];
+}
+
+- (void)appendApprovedImage:(NSImage *)source faces:(NSArray<NSNumber *> *)faces {
+    NSInteger index = self.count;
+    CGFloat y = index * 90;
+    self.approvedList.frame = NSMakeRect(0,0,112,MAX(286,y+90));
+    NSSize small = NSMakeSize(108,66);
+    NSImage *thumb = [[NSImage alloc] initWithSize:small];
+    [thumb lockFocus];
+    [[NSColor colorWithWhite:.945 alpha:1] setFill];
+    NSRectFill(NSMakeRect(0,0,small.width,small.height));
+    NSSize original = source.size;
+    CGFloat scale = MIN(small.width/MAX(1,original.width), small.height/MAX(1,original.height));
+    CGFloat w = original.width*scale, h = original.height*scale;
+    [source drawInRect:NSMakeRect((small.width-w)/2,(small.height-h)/2,w,h) fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver fraction:1];
+    [thumb unlockFocus];
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(4,y,108,66)];
+    image.image = thumb;
+    NSString *caption = [NSString stringWithFormat:@"Scan %ld", (long)index+1];
+    NSMutableArray *labels = [NSMutableArray array];
+    for (NSNumber *n in faces) [labels addObject:[NSString stringWithFormat:@"%@ %ld",
+        n.integerValue > 0 ? @"Front" : @"Back", labs(n.integerValue)]];
+    image.toolTip = labels.count ? [NSString stringWithFormat:@"%@ · %@", caption, [labels componentsJoinedByString:@", "]] : caption;
+    [image setAccessibilityLabel:image.toolTip];
+    [self.approvedList addSubview:image];
+    [self.approvedList addSubview:Label(caption,11,NSFontWeightMedium,Muted(),NSMakeRect(4,y+68,108,18))];
+    self.approvedTitle.stringValue = [NSString stringWithFormat:@"Approved (%ld)", (long)index+1];
+    self.approvedRail.hidden = NO;
+    self.preview.frame = NSMakeRect(20,191,593,313);
+    [self.approvedList scrollRectToVisible:NSMakeRect(0,y,112,90)];
+}
+
 - (void)clearFaces {
     for (NSButton *button in self.faceButtons) button.state = NSControlStateValueOff;
 }
-- (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 700, 600)
+- (void)buildWindow {
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 780, 652)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     self.window.title = @"Scan a card · Seatback Safety";
     self.window.delegate = self;
     NSView *content = self.window.contentView;
-    self.devices = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(16, 548, 260, 32)];
+    self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    self.window.backgroundColor = NSColor.whiteColor;
+    NSURL *logo = [[[NSBundle mainBundle].executableURL URLByDeletingLastPathComponent] URLByAppendingPathComponent:@"logo.png"];
+    NSImageView *mark = [[NSImageView alloc] initWithFrame:NSMakeRect(22,602,28,28)];
+    mark.image = [[NSImage alloc] initWithContentsOfURL:logo];
+    [content addSubview:mark];
+    [content addSubview:Label(@"Scan a card", 22, NSFontWeightSemibold, Ink(), NSMakeRect(60,599,350,32))];
+    [content addSubview:Label(@"Scanner", 12, NSFontWeightMedium, Muted(), NSMakeRect(22,566,230,18))];
+    [content addSubview:Label(@"Resolution", 12, NSFontWeightMedium, Muted(), NSMakeRect(302,566,145,18))];
+    Surface(content, NSMakeRect(0,180,780,336), [NSColor colorWithWhite:.945 alpha:1]);
+    for (NSNumber *y in @[@60, @180, @515]) Surface(content, NSMakeRect(0,y.doubleValue,780,1), Border());
+    self.devices = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(22, 528, 268, 35)];
     self.devices.target = self;
     self.devices.action = @selector(connect:);
-    self.resolution = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(284, 548, 110, 32)];
+    self.resolution = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(302, 528, 135, 35)];
     self.resolution.target = self;
     self.resolution.action = @selector(resolutionChanged:);
-    self.bedPreview = [NSButton buttonWithTitle:@"Preview" target:self action:@selector(previewBed:)];
-    self.bedPreview.frame = NSMakeRect(400, 547, 120, 32);
-    self.scan = [NSButton buttonWithTitle:@"Scan side" target:self action:@selector(scanSide:)];
-    self.scan.frame = NSMakeRect(527, 547, 155, 32);
+    for (NSPopUpButton *menu in @[self.devices, self.resolution]) {
+        menu.bordered = NO;
+        menu.font = Type(14, NSFontWeightMedium);
+        menu.wantsLayer = YES;
+        menu.layer.borderColor = Border().CGColor;
+        menu.layer.borderWidth = 1;
+    }
+    self.bedPreview = Action(@"Preview", self, @selector(previewBed:), NO, NO);
+    self.bedPreview.frame = NSMakeRect(488, 528, 118, 35);
+    self.scan = Action(@"Scan side", self, @selector(scanSide:), YES, NO);
+    self.scan.frame = NSMakeRect(616, 528, 142, 35);
     self.scan.enabled = NO;
-    self.retry = [NSButton buttonWithTitle:@"Reconnect" target:self action:@selector(connect:)];
-    self.retry.frame = NSMakeRect(16, 14, 100, 32);
+    self.retry = Action(@"Reconnect", self, @selector(connect:), NO, NO);
+    self.retry.frame = NSMakeRect(22, 13, 90, 34);
     self.retry.enabled = NO;
+    self.status = [NSTextField wrappingLabelWithString:@"Looking for a scanner…"];
+    self.status.font = Type(12, NSFontWeightRegular);
+    self.status.textColor = Muted();
+    self.status.frame = NSMakeRect(125, 7, 437, 45);
+    self.finish = Action(@"Add scans to card", self, @selector(done:), YES, NO);
+    self.finish.frame = NSMakeRect(577, 13, 181, 34);
+    self.finish.enabled = NO;
+    self.preview = [[ScanAreaView alloc] initWithFrame:NSMakeRect(20, 191, 740, 313)];
+    [self addFacePicker:content];
+    self.preview.imageScaling = NSImageScaleProportionallyUpOrDown;
+    self.preview.imageFrameStyle = NSImageFrameNone;
+    self.preview.imageAlignment = NSImageAlignCenter;
+    self.autoArea = Action(@"Auto area", self, @selector(useAutomaticArea:), NO, NO);
+    self.wholeBed = Action(@"Full bed", self, @selector(useFullBed:), NO, NO);
+    self.adjustArea = Action(@"Adjust area", self, @selector(adjustSelection:), NO, NO);
+    self.adjustArea.frame = NSMakeRect(653, 111, 105, 34);
+    self.autoArea.frame = NSMakeRect(449, 111, 98, 34);
+    self.wholeBed.frame = NSMakeRect(553, 111, 94, 34);
+    self.approve = Action(@"Approve side", self, @selector(approveSide:), YES, NO);
+    self.discard = Action(@"Discard side", self, @selector(discardSide:), NO, NO);
+    self.fullSize = Action(@"View full size", self, @selector(viewFullSize:), NO, NO);
+    self.fullSize.frame = NSMakeRect(425, 111, 105, 34);
+    self.discard.frame = NSMakeRect(536, 111, 105, 34);
+    self.approve.frame = NSMakeRect(647, 111, 111, 34);
+    [self updateReviewControls];
+    for (NSView *view in @[self.preview, self.autoArea, self.wholeBed, self.adjustArea, self.approve, self.discard, self.fullSize, self.devices, self.resolution, self.bedPreview, self.scan, self.retry, self.status, self.finish]) [content addSubview:view];
+    [self addApprovedRail:content];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSURL *pictures = [NSFileManager.defaultManager URLsForDirectory:NSPicturesDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *originals = [pictures URLByAppendingPathComponent:@"Seatback Scans" isDirectory:YES];
     NSError *error = nil;
@@ -96,30 +294,7 @@
         exit(1);
     }
     self.originals = originals;
-    self.status = [NSTextField wrappingLabelWithString:@"Looking for a scanner…"];
-    self.status.frame = NSMakeRect(20, 61, 660, 42);
-    self.finish = [NSButton buttonWithTitle:@"Add scans to card" target:self action:@selector(done:)];
-    self.finish.frame = NSMakeRect(500, 14, 182, 32);
-    self.finish.enabled = NO;
-    self.preview = [[ScanAreaView alloc] initWithFrame:NSMakeRect(18, 249, 664, 288)];
-    [self addFacePicker:content];
-    self.preview.imageScaling = NSImageScaleProportionallyUpOrDown;
-    self.preview.imageFrameStyle = NSImageFrameNone;
-    self.preview.imageAlignment = NSImageAlignCenter;
-    self.autoArea = [NSButton buttonWithTitle:@"Auto area" target:self action:@selector(useAutomaticArea:)];
-    self.wholeBed = [NSButton buttonWithTitle:@"Full bed" target:self action:@selector(useFullBed:)];
-    self.adjustArea = [NSButton buttonWithTitle:@"Adjust area" target:self action:@selector(adjustSelection:)];
-    self.adjustArea.frame = NSMakeRect(400, 112, 132, 32);
-    self.autoArea.frame = NSMakeRect(164, 112, 110, 32);
-    self.wholeBed.frame = NSMakeRect(280, 112, 110, 32);
-    self.approve = [NSButton buttonWithTitle:@"Approve side" target:self action:@selector(approveSide:)];
-    self.discard = [NSButton buttonWithTitle:@"Discard side" target:self action:@selector(discardSide:)];
-    self.fullSize = [NSButton buttonWithTitle:@"View full size" target:self action:@selector(viewFullSize:)];
-    self.fullSize.frame = NSMakeRect(16, 112, 138, 32);
-    self.discard.frame = NSMakeRect(405, 112, 132, 32);
-    self.approve.frame = NSMakeRect(542, 112, 140, 32);
-    [self updateReviewControls];
-    for (NSView *view in @[self.preview, self.autoArea, self.wholeBed, self.adjustArea, self.approve, self.discard, self.fullSize, self.devices, self.resolution, self.bedPreview, self.scan, self.retry, self.status, self.finish]) [content addSubview:view];
+    [self buildWindow];
     self.browser = [ICDeviceBrowser new];
     self.browser.delegate = self;
     self.browser.browsedDeviceTypeMask = (ICDeviceTypeMask)(ICDeviceTypeMaskScanner | ICDeviceLocationTypeMaskLocal | ICDeviceLocationTypeMaskShared);
@@ -132,7 +307,7 @@
     self.autoArea.hidden = self.wholeBed.hidden = !self.preview.editingArea;
     self.autoArea.enabled = !NSIsEmptyRect(self.detectedDocuments);
     self.adjustArea.hidden = !self.preview.editingArea || !self.preview.focusArea;
-    self.approve.hidden = self.discard.hidden = self.fullSize.hidden = self.preview.editingArea;
+    self.approve.hidden = self.discard.hidden = self.fullSize.hidden = !self.pending || self.preview.editingArea;
     self.approve.enabled = self.pending && self.preview.image && !self.scanning;
     self.discard.enabled = self.pending && !self.scanning;
     self.fullSize.enabled = self.pending != nil;
@@ -407,7 +582,9 @@
     NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:self.preview.image.TIFFRepresentation];
     NSData *jpeg = [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor:@0.9}];
     [jpeg writeToURL:[self.staging URLByAppendingPathComponent:[name stringByAppendingString:@".preview"]] atomically:YES];
-    self.preview.image = nil;
+    [self.associatedFaces addObjectsFromArray:faces];
+    for (NSButton *button in self.faceButtons) [self updateFaceButton:button];
+    [self appendApprovedImage:self.preview.image faces:faces];
     [self clearFaces];
     self.count++;
     self.status.stringValue = [NSString stringWithFormat:@"%ld approved. Scan another side or add these scans to the card.", (long)self.count];

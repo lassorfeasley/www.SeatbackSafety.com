@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { checkOrientation, fileOrientationId } from '@/lib/scanOrientationQueue';
-import { facesInScanName } from '@/lib/scanFaces';
+import { associatedScanFaces, facesInScanName } from '@/lib/scanFaces';
 import { readDraft, writeDraft } from '@/lib/intakeDraft';
 import type { PanelDraft } from '@/lib/autoPanels';
 import { StepIndicator } from './StepIndicator';
@@ -842,7 +842,8 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       {/* Step content — fills remaining height */}
       <div className="flex-1 min-h-0 w-full" style={{ maxWidth: state.currentStep === 3 ? 'none' : '80rem', margin: '0 auto' }}>
         {state.currentStep === 1 && !isEditMode && (
-          <ImageLibraryStep panelCount={state.panelCount || 1} booklet={state.isBooklet}
+          <ImageLibraryStep associatedFaces={associatedScanFaces(state.images.map(i => i.imageFile?.name ?? i.label),
+            state.slots.filter(s => s.imageId || s.thumbnailUrl).map(s => ({ side: s.side, panel_index: s.panelIndex })))} panelCount={state.panelCount || 1} booklet={state.isBooklet}
             images={state.images}
             onAddImages={handleAddImages}
             onDeleteImage={handleDeleteImage}

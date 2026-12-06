@@ -1,3 +1,4 @@
+import { associatedScanFaces } from '@/lib/scanFaces';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BookOpen, FoldVertical, Image as Images, Loader2, X } from 'lucide-react';
@@ -198,7 +199,7 @@ export function CardIntake() {
               if (e.target.files?.length) { const files = e.target.files; run(() => add(files)); } e.target.value = '';
             }} />
             <Button size="sm" variant="outline" onClick={() => upload.current?.click()}>Upload scans</Button>
-            <ScanFromDevice panelCount={gallery ? 1 : card.panel_count ?? 1} booklet={card.is_booklet} onScans={files => run(() => add(files))} disabled={busy} />
+            <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={gallery ? 1 : card.panel_count ?? 1} booklet={card.is_booklet} onScans={files => run(() => add(files))} disabled={busy} />
             <span className="text-sm">{card.scans.length} {card.scans.length === 1 ? 'scan' : 'scans'}</span>
           </div>
           {gallery ? <div className="space-y-4 p-5"><div className="flex flex-wrap gap-2">{faces.map(f => f.url && <img key={f.id} src={f.url} alt={f.label} className="h-32 object-contain" />)}</div>

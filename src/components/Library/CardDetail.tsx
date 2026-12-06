@@ -1,3 +1,4 @@
+import { associatedScanFaces } from '@/lib/scanFaces';
 import { ScanFromDevice } from '@/components/ScanFromDevice';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -647,7 +648,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
                             </>
                           )}
                         </div>
-                        <ScanFromDevice panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
+                        <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
                         <input
                           ref={scanFileInputRef}
                           type="file"
@@ -844,7 +845,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
                         </>
                       )}
                     </div>
-                    <ScanFromDevice panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
+                    <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
                     <input
                       ref={scanFileInputRef}
                       type="file"

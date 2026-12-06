@@ -29,6 +29,7 @@ def install():
                         "-o", stage / "ScanCard"], check=True)
         subprocess.run([esbuild, HERE / "companion.ts", "--bundle", "--platform=node", "--format=esm",
                         f"--outfile={stage / 'companion.mjs'}"], check=True)
+        shutil.copy2(HERE.parents[1] / "public/logo.png", stage / "logo.png")
         for name in ["bridge.html", "bridge.js"]:
             shutil.copy2(HERE / name, stage / name)
         SUPPORT.mkdir(parents=True, exist_ok=True)

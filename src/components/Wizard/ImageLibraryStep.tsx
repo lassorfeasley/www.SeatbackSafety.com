@@ -6,7 +6,7 @@ import { ScanEditorModal } from './ScanEditorModal';
 import type { ImageLibraryStepProps } from './types';
 
 export const ImageLibraryStep: React.FC<ImageLibraryStepProps> = ({
-  panelCount, booklet, images,
+  panelCount, booklet, images, associatedFaces,
   onAddImages,
   onDeleteImage,
   onRotationChange,
@@ -57,7 +57,7 @@ export const ImageLibraryStep: React.FC<ImageLibraryStepProps> = ({
         </p>
       </div>
 
-      <ScanFromDevice panelCount={panelCount} booklet={booklet} onScans={onAddImages} />
+      <ScanFromDevice associatedFaces={associatedFaces} panelCount={panelCount} booklet={booklet} onScans={onAddImages} />
 
       {/* Upload area */}
       <div

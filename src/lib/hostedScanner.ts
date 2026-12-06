@@ -2,7 +2,7 @@ const companionOrigin = 'http://127.0.0.1:49327';
 
 export const hostedScannerAvailable = ['https://www.seatbacksafety.com', 'https://seatbacksafety.com'].includes(location.origin);
 
-export function hostedScan(batch: string, count: number, booklet: boolean, signal: AbortSignal,
+export function hostedScan(batch: string, count: number, booklet: boolean, associatedFaces: number[], signal: AbortSignal,
   onPreview: (index: number, image: Blob) => void): Promise<File[]> {
   const fragment = new URLSearchParams({ batch, origin: location.origin });
   const popup = window.open(companionOrigin + '/scan#' + fragment, '_blank', 'popup,width=520,height=220');
@@ -28,7 +28,7 @@ export function hostedScan(batch: string, count: number, booklet: boolean, signa
       if (event.origin !== companionOrigin || event.source !== popup || event.data?.type !== 'seatback-scanner-ready' || event.data.batch !== batch) return;
       window.removeEventListener('message', ready);
       window.clearTimeout(timeout);
-      popup!.postMessage({ type: 'start', batch, count, booklet }, companionOrigin, [channel.port2]);
+      popup!.postMessage({ type: 'start', batch, count, booklet, associatedFaces }, companionOrigin, [channel.port2]);
     }
     channel.port1.onmessage = event => {
       const data = event.data;
