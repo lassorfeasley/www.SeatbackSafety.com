@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { checkOrientation, fileOrientationId } from '@/lib/scanOrientationQueue';
-import { associatedScanFaces, facesInScanName } from '@/lib/scanFaces';
+import { associatedScanFaces, facesInScanName, taggedScanForFace } from '@/lib/scanFaces';
 import { readDraft, writeDraft } from '@/lib/intakeDraft';
 import type { PanelDraft } from '@/lib/autoPanels';
 import { StepIndicator } from './StepIndicator';
@@ -226,7 +226,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
             const slot = nextUncroppedFace(panelCount, base.isBooklet, slots);
             if (slot) {
               base.activeSlot = { panelIndex: slot.panelIndex, side: slot.side };
-              base.selectedImageId = null;
+              base.selectedImageId = taggedScanForFace(images, slot);
             }
           }
           if (initialSlot) {
@@ -235,7 +235,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
             );
             base.activeSlot = { panelIndex: initialSlot.panelIndex, side: initialSlot.side };
 
-            base.selectedImageId = existing?.imageId ?? null;
+            base.selectedImageId = existing?.imageId ?? taggedScanForFace(images, initialSlot);
           }
 
           return base;
@@ -256,9 +256,13 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
         thumbnailUrl: scan.thumbnailUrl ?? undefined, label: scan.original_filename || 'Scan', rotation: 0,
         imageDimensions: { width: scan.width_px, height: scan.height_px } }));
       const slot = prev.activeSlot ?? nextUncroppedFace(prev.panelCount, prev.isBooklet, prev.slots) ?? prev.slots[0];
-      return { ...prev, images: [...prev.images, ...images],
+      const allImages = [...prev.images, ...images];
+      const single = importedScans.length === 1 ? importedScans[0] : null;
+      const selected = prev.selectedImageId ?? (slot && taggedScanForFace(allImages, slot))
+        ?? (single && !facesInScanName(single.original_filename ?? '') ? single.id : null);
+      return { ...prev, images: allImages,
         activeSlot: slot ? { panelIndex: slot.panelIndex, side: slot.side } : null,
-        selectedImageId: importedScans.length === 1 ? importedScans[0].id : prev.selectedImageId };
+        selectedImageId: selected };
     });
   }, [importedScans, editLoading, initialStep]);
 
@@ -426,7 +430,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       return {
         ...prev,
         activeSlot: { panelIndex, side },
-        selectedImageId: existingSlot?.imageId ?? null,
+        selectedImageId: existingSlot?.imageId ?? taggedScanForFace(prev.images, { panelIndex, side }),
       };
     });
   }, []);
@@ -476,7 +480,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
           cropHeight: prev.cropHeight ?? region.height,
           ...(initialSlot && !advanceTo
             ? {}
-            : { activeSlot: advanceTo ?? null, selectedImageId: nextSlot?.imageId ?? null }),
+            : { activeSlot: advanceTo ?? null, selectedImageId: nextSlot?.imageId ?? (advanceTo && taggedScanForFace(updatedImages, advanceTo)) ?? null }),
         };
       });
 

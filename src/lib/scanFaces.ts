@@ -18,20 +18,30 @@ export function facesInScanName(name: string) {
   return /^scan-\d+ \[((?:Front|Back) [\d,;-]+(?:; Back [\d,-]+)?)\]\.(?:jpg|png)$/i.exec(name)?.[1];
 }
 
+function tagsInScan(name: string) {
+  const faces: number[] = [];
+  const label = facesInScanName(name);
+  if (!label) return faces;
+  for (const side of label.split('; ')) {
+    const [direction, numbers] = side.split(' ');
+    for (const range of numbers.split(',')) {
+      const [first, last = first] = range.split('-').map(Number);
+      if (!(first >= 1 && last <= 128 && first <= last)) continue;
+      for (let n = first; n <= last; n++) faces.push(direction.toLowerCase() === 'back' ? -n : n);
+    }
+  }
+  return faces;
+}
+
 // Combine saved panel crops with the face tags carried by approved source scans.
 export function associatedScanFaces(names: (string | null)[], panels: { side: string; panel_index: number }[]) {
   const faces = new Set(panels.map(panel => (panel.side === 'back' ? -1 : 1) * (panel.panel_index + 1)));
-  for (const name of names) {
-    const label = facesInScanName(name ?? '');
-    if (!label) continue;
-    for (const side of label.split('; ')) {
-      const [direction, numbers] = side.split(' ');
-      for (const range of numbers.split(',')) {
-        const [first, last = first] = range.split('-').map(Number);
-        if (!(first >= 1 && last <= 128 && first <= last)) continue;
-        for (let n = first; n <= last; n++) faces.add(direction === 'Back' ? -n : n);
-      }
-    }
-  }
+  for (const name of names) for (const tag of tagsInScan(name ?? '')) faces.add(tag);
   return [...faces];
+}
+
+export function taggedScanForFace(images: { id: string; label: string; imageUrl: string }[],
+  face: { panelIndex: number; side: string }) {
+  const tag = (face.panelIndex + 1) * (face.side === 'back' ? -1 : 1);
+  return images.find(image => image.imageUrl && tagsInScan(image.label).includes(tag))?.id ?? null;
 }
