@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { orientationQuarter } from '@/lib/scanOrientation';
 import { checkOrientation, fileOrientationId } from '@/lib/scanOrientationQueue';
-import { associatedScanFaces, facesInScanName, taggedScanForFace } from '@/lib/scanFaces';
+import { assignedFaceScans, associatedScanFaces, facesInScanName, taggedScanForFace } from '@/lib/scanFaces';
 import { readDraft, writeDraft } from '@/lib/intakeDraft';
 import type { PanelDraft } from '@/lib/autoPanels';
 import { StepIndicator } from './StepIndicator';
@@ -8,6 +9,7 @@ import { CardInfoStep } from './CardInfoStep';
 import { ImageLibraryStep } from './ImageLibraryStep';
 import { nextUncroppedFace } from './cropOrder';
 import { CropStep } from './CropStep';
+import { AssignedPanelCrops } from './AssignedPanelCrops';
 import { folderPreset, isTrifold, matchesFolder } from './foldPresets';
 import { FoldStep } from './FoldStep';
 import { GalleryStep } from './GalleryStep';
@@ -222,11 +224,11 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
             cover: keepLayout || !panelDraft?.cover ? editData.cover : panelDraft.cover,
           };
 
-          if (intake && !initialSlot && !keepLayout && images.length) {
+          if (intake && !initialSlot && !keepLayout && images.length && !assignedFaceScans(images, slots)) {
             const slot = nextUncroppedFace(panelCount, base.isBooklet, slots);
             if (slot) {
               base.activeSlot = { panelIndex: slot.panelIndex, side: slot.side };
-              base.selectedImageId = taggedScanForFace(images, slot);
+              base.selectedImageId = slots.find(s => s.side === slot.side && s.panelIndex === slot.panelIndex)?.imageId ?? taggedScanForFace(images, slot);
             }
           }
           if (initialSlot) {
@@ -257,6 +259,9 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
         imageDimensions: { width: scan.width_px, height: scan.height_px } }));
       const slot = prev.activeSlot ?? nextUncroppedFace(prev.panelCount, prev.isBooklet, prev.slots) ?? prev.slots[0];
       const allImages = [...prev.images, ...images];
+      if (assignedFaceScans(allImages, prev.slots) && !prev.selectedImageId) {
+        return { ...prev, images: allImages, activeSlot: null, selectedImageId: null };
+      }
       const single = importedScans.length === 1 ? importedScans[0] : null;
       const selected = prev.selectedImageId ?? (slot && taggedScanForFace(allImages, slot))
         ?? (single && !facesInScanName(single.original_filename ?? '') ? single.id : null);
@@ -274,7 +279,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
 
   useEffect(() => {
     if (!intake || initialStep !== 3 || editLoading || !baseline.current) return;
-    const dirty = state.slots.filter(slot => slot.dirty);
+    const dirty = state.slots.filter(slot => slot.dirty || (slot.imageId && !slot.cropRegion));
     if (dirty.length) {
       writeDraft(`intake-crops-${editCardId}`, { dirty, baseline: baseline.current.savedSlots })
         .catch(() => setDraftWarning('Browser storage is full. Finish cropping before closing the wizard.'));
@@ -295,7 +300,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       if (!image.imageUrl || image.orientedPreview !== undefined) continue;
       void checkOrientation(image.id, image.imageFile ?? image.imageUrl).then(result => {
         if (!active) return;
-        const angle = (result.upright ?? 0) - (result.tilt ?? 0);
+        const angle = orientationQuarter(result, image.rotation) - (result.tilt ?? 0);
         setState(prev => ({ ...prev, images: prev.images.map(img => img.id === image.id ? { ...img, orientedPreview: angle } : img) }));
       }).catch(() => {});
     }
@@ -320,7 +325,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
   function swapPanels(from: PanelSlot, to: PanelSlot) {
     setState(prev => ({ ...prev, slots: prev.slots.map(s => {
       const other = s === from ? to : s === to ? from : null;
-      return other ? { ...other, side: s.side, panelIndex: s.panelIndex, dirty: true, suggestion: undefined } : s;
+      return other ? { ...other, side: s.side, panelIndex: s.panelIndex, dirty: true, placementReview: undefined, suggestion: other.cropRegion ? 'draft' : undefined } : s;
     }), cover: prev.cover.side === from.side && prev.cover.spreadIndex === from.panelIndex
       ? { side: to.side, spreadIndex: to.panelIndex }
       : prev.cover.side === to.side && prev.cover.spreadIndex === to.panelIndex
@@ -353,6 +358,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
           newSlot.rotation = existing.rotation;
           newSlot.dirty = existing.dirty;
           newSlot.suggestion = existing.suggestion;
+          newSlot.placementReview = existing.placementReview;
         }
       }
 
@@ -399,7 +405,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       // Also clear any slots that reference this image
       const updatedSlots = prev.slots.map((slot) =>
         slot.imageId === imageId
-          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, suggestion: undefined }
+          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
           : slot
       );
 
@@ -436,8 +442,13 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
   }, []);
 
   const handleSelectImage = useCallback((imageId: string) => {
-    setState((prev) => ({ ...prev, selectedImageId: imageId }));
-  }, []);
+    setState(prev => {
+      if ((!intake && isEditMode) || !prev.activeSlot) return { ...prev, selectedImageId: imageId };
+      const slots = prev.slots.map(slot => !slot.cropRegion && slot.side === prev.activeSlot?.side &&
+        slot.panelIndex === prev.activeSlot.panelIndex && slot.imageId !== imageId ? { ...slot, imageId } : slot);
+      return { ...prev, slots, selectedImageId: imageId };
+    });
+  }, [intake, isEditMode]);
 
   const handleCancelCrop = useCallback(() => {
     if (initialSlot) {
@@ -460,7 +471,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       setState((prev) => {
         const updatedSlots = prev.slots.map((slot) =>
           slot.panelIndex === panelIndex && slot.side === side
-            ? { ...slot, imageId, cropRegion: region, thumbnailUrl, rotation, dirty: true, suggestion: undefined }
+            ? { ...slot, imageId, cropRegion: region, thumbnailUrl, rotation, dirty: true, placementReview: undefined, suggestion: undefined }
             : slot
         );
 
@@ -525,7 +536,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       ...prev,
       slots: prev.slots.map((slot) =>
         slot.panelIndex === panelIndex && slot.side === side
-          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, suggestion: undefined }
+          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
           : slot
       ),
     }));
@@ -537,7 +548,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       ...prev,
       slots: prev.slots.map((slot) =>
         slot.panelIndex === panelIndex && slot.side === oppositeSide
-          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, suggestion: undefined }
+          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
           : slot
       ),
     }));
@@ -758,6 +769,22 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
   }, [state, editCardId, initialStep, editSideIds, onSaveComplete, panelDraft, intake]);
 
 
+  const assignments = useMemo(() => !editLoading && (!isEditMode || intake) &&
+    state.currentStep === 3 && state.cardMode === 'structured' && state.slots.length === 2 * state.panelCount
+    ? assignedFaceScans(state.images, state.slots) : null,
+    [editLoading, isEditMode, intake, state.currentStep, state.cardMode, state.images, state.slots, state.panelCount]);
+
+  const acceptCropDrafts = useCallback((proposals: PanelSlot[], originals: PanelSlot[]) => {
+    setState(prev => {
+      const slots = prev.slots.map(slot => {
+        if (slot.cropRegion || slot.dirty || !originals.includes(slot)) return slot;
+        return proposals.find(p => p.side === slot.side && p.panelIndex === slot.panelIndex &&
+          p.imageId === (slot.imageId ?? taggedScanForFace(prev.images, slot))) ?? slot;
+      });
+      return { ...prev, slots };
+    });
+  }, []);
+
   // ─── Render ────────────────────────────────────────────────────
 
   if (loadError) return <div role="alert" className="p-6">{loadError} <button onClick={() => onBackToLibrary?.()}>Back to card</button></div>;
@@ -774,6 +801,11 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
 
   return (
     <div className={`${intake ? "h-full" : "h-dvh"} flex flex-col bg-background overflow-hidden relative`}>
+      {assignments && <AssignedPanelCrops
+        key={JSON.stringify([editCardId, state.panelCount, state.isBooklet, assignments])}
+        assignments={assignments} images={state.images} slots={state.slots} panelCount={state.panelCount}
+        isBooklet={state.isBooklet} onCrops={acceptCropDrafts}
+        onReview={state.activeSlot ? handleCancelCrop : undefined} />}
       {draftWarning && <p role="alert">{draftWarning}</p>}
       {isSaving && (intake || initialSlot || panelDraft) && (
         <div className="absolute inset-0 z-50 bg-background/80 flex items-center justify-center">

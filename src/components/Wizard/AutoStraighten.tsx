@@ -3,6 +3,7 @@ import type { CropRegion } from '@/components/PanelCropper/types';
 import { Button } from '@/components/ui/button';
 import { rotateCrop } from '@/lib/scanAlignment';
 
+import { orientationQuarter } from '@/lib/scanOrientation';
 import { checkOrientation } from '@/lib/scanOrientationQueue';
 
 interface Props {
@@ -32,12 +33,13 @@ export function AutoStraighten({scanId, autoEnabled, image, rotation, region, lo
     setMessage('');
     try {
       controller.signal.throwIfAborted();
-      const { upright, tilt } = await checkOrientation(scanId, image, retry);
+      const result = await checkOrientation(scanId, image, retry);
       controller.signal.throwIfAborted();
+      const { upright, tilt, creaseQuarter } = result;
       const currentQuarter = Math.round(rotation / 90) * 90;
-      const target = (upright ?? currentQuarter) + (tilt === null ? rotation - currentQuarter : -tilt);
+      const target = orientationQuarter(result, rotation) + (tilt === null ? rotation - currentQuarter : -tilt);
       const delta = ((target - rotation + 540) % 360 + 360) % 360 - 180;
-      const detail = upright === null ? 'Reading direction unclear. Check the orientation.' :
+      const detail = creaseQuarter !== null ? 'Aligned the fold vertically.' : upright === null ? 'Reading direction unclear. Check the orientation.' :
         tilt === null ? 'Reading direction checked. Use the two-point tool to check the tilt.' : 'Scan upright and level.';
       if (Math.abs(delta) < .04) { setMessage(detail); return; }
       const after = Math.round((rotation + delta) * 100) / 100;

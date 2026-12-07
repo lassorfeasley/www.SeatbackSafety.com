@@ -43,3 +43,19 @@ test('crop canvas uses side-specific tags and leaves unmatched faces empty', () 
   assert.equal(taggedScanForFace(images, { panelIndex: 1, side: 'back' }), '1');
   assert.equal(taggedScanForFace(images, { panelIndex: 2, side: 'back' }), null);
 });
+
+test('batch cropping waits for all face assignments and honors the chosen source', async () => {
+  const { assignedFaceScans } = await import('../src/lib/scanFaces.ts');
+  const images = ['scan-0001 [Front 1-2].jpg', 'scan-0002 [Back 1].jpg', 'separate.jpg']
+    .map((label, i) => ({ label, id: String(i), imageUrl: 'blob:' + i }));
+  const slots = [1, 2, -1, -2].map(n => ({ panelIndex: Math.abs(n) - 1, side: n > 0 ? 'front' : 'back', imageId: null }));
+  assert.equal(assignedFaceScans(images, slots), null);
+  slots[3].imageId = '2';
+  assert.deepEqual(assignedFaceScans(images, slots), [
+    { face: 1, imageId: '0' }, { face: 2, imageId: '0' }, { face: -1, imageId: '1' }, { face: -2, imageId: '2' },
+  ]);
+  slots[1].imageId = '2';
+  assert.equal(assignedFaceScans(images, slots)[1].imageId, '2');
+  images[2].imageUrl = '';
+  assert.equal(assignedFaceScans(images, slots), null);
+});

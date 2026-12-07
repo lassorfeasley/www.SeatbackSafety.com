@@ -16,6 +16,8 @@ import { nextUncroppedFace, outerPanelSide } from './cropOrder';
 import { WholeCardFit } from './WholeCardFit';
 import { associatedScanFaces, facesInScanName } from '@/lib/scanFaces';
 import { AutoStraighten } from './AutoStraighten';
+import { reviewPlacements } from '@/lib/reviewPlacements';
+import { placementMessage, needsPlacementCheck, type PlacementReview } from '@/lib/placementVerdict';
 import { PanelSnapControls } from './PanelSnapControls';
 import { CropCanvas } from '@/components/PanelCropper/CropCanvas';
 import type { CropStepProps, PanelSlot, LibraryImage } from './types';
@@ -48,6 +50,7 @@ export const CropStep: React.FC<CropStepProps> = ({
   const filledCount = slots.filter((s) => s.cropRegion !== null).length;
   const totalCount = slots.length;
   const allFilled = filledCount === totalCount;
+  const unchecked = slots.filter(needsPlacementCheck).length;
 
   // Carry-over rotation: persists across Save & Next navigations (only for same scan)
   const carryRotationRef = React.useRef<{ rotation: number; imageId: string } | null>(null);
@@ -146,12 +149,15 @@ export const CropStep: React.FC<CropStepProps> = ({
           )}
         </div>
 
-        <Button size="sm" onClick={onContinue} disabled={filledCount === 0 || (requireAll && !allFilled)} className="h-8 gap-1.5 px-2.5">
+        <Button size="sm" onClick={onContinue} disabled={filledCount === 0 || unchecked > 0 || (requireAll && !allFilled)} className="h-8 gap-1.5 px-2.5">
           {continueLabel ?? (allFilled ? 'Continue' : 'Save Progress')}
           <ArrowRight className="h-3.5 w-3.5" />
         </Button>
       </div>
 
+      {unchecked > 0 && <p role="status" className="text-xs text-amber-800">
+        Open the {unchecked === 1 ? 'flagged face' : `${unchecked} flagged faces`} to check the edges before continuing.
+      </p>}
       {onSwap && (
         <p className="text-xs text-muted-foreground">
           Select a panel to adjust its crop or rotation. Use Move to change its position.
@@ -309,7 +315,7 @@ const PanelPlaceholder: React.FC<PanelPlaceholderProps> = ({
                 ))}
               </select>
             )}
-            {slot?.suggestion === 'uncertain' && <span className="absolute left-1 top-1 rounded bg-amber-100 px-1 text-xs text-amber-950">Check placement</span>}
+            {slot && needsPlacementCheck(slot) && <span className="absolute left-1 top-1 rounded bg-amber-100 px-1 text-xs text-amber-950">Check placement</span>}
             <button
               className="absolute top-1.5 right-1.5 p-1 bg-destructive/90 hover:bg-destructive text-destructive-foreground rounded-full opacity-0 group-hover:opacity-100 transition-opacity z-10"
               onClick={(e) => {
@@ -360,7 +366,7 @@ interface CropSessionProps {
   selectedImageId: string | null;
   cropWidth: number | null;
   cropHeight: number | null;
-  existingSlot: { imageId: string | null; cropRegion: CropRegion | null } | undefined;
+  existingSlot: PanelSlot | undefined;
   oppositeSlot: { imageId: string | null; cropRegion: CropRegion | null; widthPx?: number; heightPx?: number } | undefined;
   initialRotation: number;
   isBooklet?: boolean;
@@ -435,6 +441,16 @@ const CropSession: React.FC<CropSessionProps> = ({
       setLocalRotation(initialRotation);
     }
   }, [visitKey, existingSlot, initialRotation, selectedImageId]);
+  // A batch proposal can arrive while its assigned face is already open.
+  const incomingCrop = existingSlot?.imageId === selectedImageId ? existingSlot?.cropRegion : null;
+  const previousCrop = React.useRef(incomingCrop);
+  React.useLayoutEffect(() => {
+    if (incomingCrop && !previousCrop.current && !region && editingVisit !== visitKey) {
+      setRegion(incomingCrop);
+      setLocalRotation(initialRotation);
+    }
+    previousCrop.current = incomingCrop;
+  }, [incomingCrop, initialRotation, region, editingVisit, visitKey]);
   const handleStraighten = useCallback((angleDelta: number) => {
     setLocalRotation((r) => r + angleDelta);
     setStraightenMode(false);
@@ -483,11 +499,47 @@ const CropSession: React.FC<CropSessionProps> = ({
     setLoadedImage(image);
   }, []);
 
+  const reviewRequest = React.useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [localReview, setLocalReview] = useState<PlacementReview>();
+  React.useLayoutEffect(() => {
+    setLocalReview(undefined);
+    setChecking(false);
+    return () => { reviewRequest.current?.abort(); reviewRequest.current = null; };
+  }, [region, localRotation, visitKey, sourceImage, isBooklet, panelCount]);
+  const samePlacement = existingSlot?.imageId === selectedImageId && existingSlot?.cropRegion === region &&
+    existingSlot?.rotation === localRotation;
+  const review = localReview ?? (samePlacement ? existingSlot?.placementReview : undefined);
+  const needsConfirmation = !!review && (review.verdict !== 'ok' || (samePlacement && existingSlot?.suggestion === 'uncertain'));
+
   // Generate thumbnail and confirm — uses a single small canvas
   // instead of creating a huge full-resolution rotated intermediate.
-  const handleConfirm = useCallback(async (advanceTo?: { panelIndex: number; side: 'front' | 'back' }) => {
+  const handleConfirm = useCallback(async (advanceTo?: { panelIndex: number; side: 'front' | 'back' }, acceptFlag = false, retryReview = false) => {
     if (!region || !selectedImageId || !sourceImage) return;
+    if (reviewRequest.current || (needsConfirmation && !acceptFlag && !retryReview)) return;
     const img = sourceImage;
+    if (!review || retryReview) {
+      const controller = new AbortController();
+      reviewRequest.current = controller;
+      setChecking(true);
+      const face = (activeSlot.panelIndex + 1) * (activeSlot.side === 'front' ? 1 : -1);
+      try {
+        const results = await reviewPlacements(img, [{ face, region, rotation: localRotation }],
+          panelCount, !!isBooklet, controller.signal);
+        if (controller.signal.aborted) return;
+        const checked = results.get(face)!;
+        setLocalReview(checked);
+        if (retryReview || checked.verdict !== 'ok' || (samePlacement && existingSlot?.suggestion === 'uncertain')) return;
+      } catch {
+        if (!controller.signal.aborted) setLocalReview({ verdict: 'unavailable' });
+        return;
+      } finally {
+        if (reviewRequest.current === controller) {
+          reviewRequest.current = null;
+          setChecking(false);
+        }
+      }
+    }
 
     const radians = (localRotation * Math.PI) / 180;
     const cos = Math.abs(Math.cos(radians));
@@ -522,7 +574,7 @@ const CropSession: React.FC<CropSessionProps> = ({
       localRotation,
       advanceTo
     );
-  }, [region, selectedImageId, sourceImage, localRotation, activeSlot, onSetCropDimensions, onConfirmCrop]);
+  }, [region, selectedImageId, sourceImage, localRotation, activeSlot, onSetCropDimensions, onConfirmCrop, needsConfirmation, review, samePlacement, existingSlot, panelCount, isBooklet]);
 
   const nextUnfilledSlot = useMemo(
     () => nextUncroppedFace(panelCount, !!isBooklet, allSlots, activeSlot),
@@ -531,7 +583,7 @@ const CropSession: React.FC<CropSessionProps> = ({
 
   const handleConfirmAndNext = useCallback(async () => {
     if (nextUnfilledSlot) {
-      await handleConfirm(nextUnfilledSlot);
+      await handleConfirm(nextUnfilledSlot, true);
     }
   }, [handleConfirm, nextUnfilledSlot]);
 
@@ -784,16 +836,22 @@ const CropSession: React.FC<CropSessionProps> = ({
               )}
             </div>
           )}
+          {(checking || review) && <p role="status" className="text-xs">
+            {checking ? 'AI is checking the crop against the original scan…' : review && placementMessage(review)}
+            {!checking && needsConfirmation && ' Adjust the crop or confirm it as drawn.'}
+            {!checking && review?.verdict === 'unavailable' && <button type="button" className="ml-2 underline"
+              onClick={() => void handleConfirm(undefined, false, true)}>Recheck placement</button>}
+          </p>}
           {nextUnfilledSlot && (
-            <Button size="sm" onClick={handleConfirmAndNext} disabled={!region || !sourceImage} className="w-full gap-1.5">
+            <Button size="sm" onClick={handleConfirmAndNext} disabled={!region || !sourceImage || checking} className="w-full gap-1.5">
               <ArrowRight className="h-3.5 w-3.5" />
-              Save &amp; Next
+              {needsConfirmation ? 'Keep crop & next' : 'Save & next'}
             </Button>
           )}
           <div className="flex gap-1.5">
-            <Button variant="outline" size="sm" onClick={() => handleConfirm()} disabled={!region || !sourceImage} className="flex-1 gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => handleConfirm(undefined, true)} disabled={!region || !sourceImage || checking} className="flex-1 gap-1.5">
               <Check className="h-3.5 w-3.5" />
-              Save
+              {needsConfirmation ? 'Keep this crop' : 'Save'}
             </Button>
             <Button variant="outline" size="sm" onClick={onCancelCrop} className="flex-1 gap-1.5">
               <X className="h-3.5 w-3.5" />

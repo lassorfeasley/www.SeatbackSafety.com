@@ -2,8 +2,9 @@ import { createWorker, OEM, PSM } from 'tesseract.js';
 import workerPath from 'tesseract.js/dist/worker.min.js?url';
 import corePath from 'tesseract.js-core/tesseract-core-lstm.wasm.js?url';
 import languageUrl from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url';
-import { confidentReading, readingLineScore, visualOrientation, type Reading } from './scanOrientation';
+import { confidentReading, readingLineScore, visualOrientation, type Reading, type ScanOrientation } from './scanOrientation';
 import { supabase } from './supabase';
+import { scanCrease } from './panelEdges';
 import { paperTilt } from './scanAlignment';
 
 function preview(source: HTMLImageElement | HTMLCanvasElement, rotation: number, limit: number) {
@@ -24,9 +25,9 @@ function preview(source: HTMLImageElement | HTMLCanvasElement, rotation: number,
 }
 
 // Panels from the same source share the same measured orientation.
-const recentResults = new Map<string, { upright: number | null; tilt: number | null }>();
+const recentResults = new Map<string, ScanOrientation>();
 
-async function recognizeDirection(source: HTMLCanvasElement, signal: AbortSignal) {
+async function recognizeDirection(source: HTMLCanvasElement, signal: AbortSignal, creaseQuarter: number | null) {
   const langPath = new URL('.', new URL(languageUrl, document.baseURI)).href;
   signal.throwIfAborted();
   // Worker initialization errors can arrive through the callback before a worker is returned.
@@ -43,6 +44,7 @@ async function recognizeDirection(source: HTMLCanvasElement, signal: AbortSignal
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
     const results: Reading[] = [];
     for (const degrees of [0, 90, 180, 270]) {
+      if (creaseQuarter !== null && degrees % 180 !== creaseQuarter) continue;
       signal.throwIfAborted();
       const {data: page} = await worker.recognize(degrees ? preview(source, degrees, 1600) : source, {}, { blocks: true });
       const reading = { degrees, score: 0, lines: 0 };
@@ -55,7 +57,7 @@ async function recognizeDirection(source: HTMLCanvasElement, signal: AbortSignal
       }
       results.push(reading);
     }
-    return confidentReading(results);
+    return confidentReading(results, creaseQuarter);
   } finally {
     signal.removeEventListener('abort', abort);
     await worker.terminate();
@@ -68,18 +70,25 @@ export async function analyzeScan(image: HTMLImageElement, signal: AbortSignal) 
   const previous = recentResults.get(key);
   if (previous) return previous;
   const small = preview(image, 0, 1100);
-  const tilt = paperTilt(small.getContext('2d')!.getImageData(0, 0, small.width, small.height));
+  const edgeTilt = paperTilt(small.getContext('2d')!.getImageData(0, 0, small.width, small.height));
+  const level = edgeTilt ? preview(image, -edgeTilt, 1100) : small;
+  const crease = scanCrease(level.getContext('2d')!.getImageData(0, 0, level.width, level.height));
+  const creaseQuarter = crease?.quarter ?? null;
+  const tilt = crease ? (edgeTilt ?? 0) + crease.tilt : edgeTilt;
   const source = preview(image, -(tilt ?? 0), 1600);
-  let upright = await recognizeDirection(source, signal).catch(() => null);
+  let upright = await recognizeDirection(source, signal, creaseQuarter).catch(() => null);
   signal.throwIfAborted();
   if (upright === null) {
     // The layout service reads diagrams and scripts outside our local OCR language.
     const jpeg = source.toDataURL('image/jpeg', .82).split(',')[1];
     const { data, error } = await supabase.functions.invoke('plan-card-panels', { body: { previews: [jpeg] }, signal });
     signal.throwIfAborted();
-    if (!error) upright = visualOrientation(data?.panels, source.width, source.height);
+    if (!error) {
+      const proposal = visualOrientation(data?.panels, source.width, source.height);
+      if (proposal !== null && (creaseQuarter === null || proposal % 180 === creaseQuarter)) upright = proposal;
+    }
   }
-  const result = { upright, tilt };
+  const result = { upright, tilt, creaseQuarter };
   if (key && !key.startsWith('data:') && upright !== null) {
     if (recentResults.size >= 24) recentResults.delete(recentResults.keys().next().value!);
     recentResults.set(key, result);

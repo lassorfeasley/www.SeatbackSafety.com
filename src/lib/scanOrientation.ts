@@ -22,8 +22,23 @@ export function readingLineScore(words: { text: string; confidence: number }[]) 
   return Math.min(8, score);
 }
 
-export function confidentReading(readings: Reading[]) {
-  const [best, second] = [...readings].sort((a, b) => b.score - a.score);
+export interface ScanOrientation {
+  upright: number | null;
+  tilt: number | null;
+  creaseQuarter: number | null;
+}
+
+// A crease determines the axis. If its two ends look alike, keep the
+// current half-turn when possible; a horizontal fold needs one quarter-turn.
+export function orientationQuarter(result: ScanOrientation, currentRotation: number) {
+  const quarter = Math.round(currentRotation / 90) * 90;
+  if (result.upright !== null) return result.upright;
+  if (result.creaseQuarter === null || ((quarter % 180) + 180) % 180 === result.creaseQuarter) return quarter;
+  return quarter + 90;
+}
+
+export function confidentReading(readings: Reading[], creaseQuarter: number | null = null) {
+  const [best, second] = readings.filter(r => creaseQuarter === null || r.degrees % 180 === creaseQuarter).sort((a, b) => b.score - a.score);
   return best && second && best.lines >= 2 && best.score >= 9 && best.score >= second.score * 1.65
     ? best.degrees : null;
 }

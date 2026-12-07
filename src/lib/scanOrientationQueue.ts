@@ -1,4 +1,4 @@
-type Result = { upright: number | null; tilt: number | null };
+import type { ScanOrientation as Result } from './scanOrientation';
 const inFlight = new Map<string, Promise<Result>>();
 const results = new Map<string, Result>();
 const fileIds = new WeakMap<File, string>();
@@ -17,8 +17,9 @@ export function identifyCapturedFile(file: File, id: string) { fileIds.set(file,
 export function cachedOrientation(id: string): Result | undefined {
   if (results.has(id)) return results.get(id);
   try {
-    const saved = JSON.parse(sessionStorage.getItem('scan-orientation-' + id) || 'null');
-    if (saved && [0,90,180,270].includes(saved.upright) &&
+    const saved = JSON.parse(sessionStorage.getItem('scan-orientation-v2-' + id) || 'null');
+    if (saved && [null,0,90].includes(saved.creaseQuarter) &&
+        ([0,90,180,270].includes(saved.upright) || (saved.upright === null && saved.creaseQuarter !== null)) &&
         (saved.tilt === null || Number.isFinite(saved.tilt))) return saved;
   } catch { /* Session storage is optional. */ }
 }
@@ -26,8 +27,8 @@ export function cachedOrientation(id: string): Result | undefined {
 function remember(id: string, result: Result) {
   if (results.size >= 256) results.delete(results.keys().next().value!);
   results.set(id, result);
-  if (result.upright !== null) {
-    try { sessionStorage.setItem('scan-orientation-' + id, JSON.stringify(result)); } catch { /* Optional cache. */ }
+  if (result.upright !== null || result.creaseQuarter !== null) {
+    try { sessionStorage.setItem('scan-orientation-v2-' + id, JSON.stringify(result)); } catch { /* Optional cache. */ }
   }
 }
 

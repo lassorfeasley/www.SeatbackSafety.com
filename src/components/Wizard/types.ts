@@ -92,6 +92,7 @@ export interface PanelSlot {
   cropRegion: CropRegion | null; // the single crop region
   thumbnailUrl: string | null; // generated thumbnail data URL
   rotation: number; // per-slot rotation in degrees (independent of LibraryImage.rotation)
+  placementReview?: import('@/lib/placementVerdict').PlacementReview;
   suggestion?: 'draft' | 'uncertain';
   dirty?: boolean; // true when crop was modified since last save
   widthPx?: number;  // panel image pixel width (for aspect ratio when cropRegion is null)

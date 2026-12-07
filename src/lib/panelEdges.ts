@@ -19,7 +19,7 @@ function lineScore(pixels: ImageData, horizontal: boolean, start: number, end: n
 
 // A shallow paper crease produces a ridge or shadow with similar paper on both
 // sides. Measure it across the panel, allowing a small lean in the scanned fold.
-function creaseNear(pixels: ImageData, horizontal: boolean, top: number, bottom: number, hint: number, radius: number) {
+function creaseNear(pixels: ImageData, horizontal: boolean, top: number, bottom: number, hint: number, radius: number, wholeScan = false) {
   const {width, height, data} = pixels;
   const across = horizontal ? height : width, along = horizontal ? width : height;
   const stride = horizontal ? width : 1;
@@ -47,32 +47,55 @@ function creaseNear(pixels: ImageData, horizontal: boolean, top: number, bottom:
         total += change;
       }
       const contrast = Math.abs(total / 3);
-      if (flankDifference <= 12 && maxChange - minChange <= 10 && contrast >= 2 && contrast <= 28) {
+      if (contrast >= flankDifference / 2 + 1 && flankDifference <= 12 && maxChange - minChange <= 10 && contrast >= 2 && contrast <= 28) {
         evidence[row * length + x - first] = Math.min(10, contrast);
       }
     }
   }
   let bestScore = 0;
   let best = null;
-  const drift = Math.ceil((bottom - top) * .012);
+  const drift = Math.ceil((bottom - top) * (wholeScan ? .034 : .012));
   for (let x = 0; x < length; x++) {
     for (let lean = -drift; lean <= drift; lean++) {
-      let score = 0, support = 0;
+      let score = 0, support = 0, firstRow = rows, lastRow = -1;
       for (let row = 0; row < rows; row++) {
         const col = x + Math.round((row / (rows - 1) - .5) * 2 * lean);
         if (col < 0 || col >= length) continue;
         const value = evidence[row * length + col];
-        if (value > 0) support++;
+        if (value > 0) {
+          support++;
+          firstRow = Math.min(firstRow, row);
+          lastRow = row;
+        }
         score += value;
       }
-      score *= 1 - .30 * Math.abs(first + x - hint) / radius;
+      if (wholeScan && (support < rows * .7 || lastRow - firstRow < rows * .8)) continue;
+      if (!wholeScan) score *= 1 - .30 * Math.abs(first + x - hint) / radius;
       if (support >= rows * .55 && score > rows * 2 && score > bestScore) {
         bestScore = score;
-        best = { value: first + x, score };
+        best = { value: first + x, score, lean };
       }
     }
   }
   return best;
+}
+
+// Compare interior ridges on both axes after paper-edge deskew. A crease
+// must cross most of the sheet and clearly outweigh perpendicular evidence.
+export function scanCrease(pixels: ImageData) {
+  function candidate(horizontal: boolean) {
+    const across = horizontal ? pixels.height : pixels.width;
+    const along = (horizontal ? pixels.width : pixels.height) - 1;
+    const line = creaseNear(pixels, horizontal, 0, along, across / 2, across * .42, true);
+    if (!line) return null;
+    const angle = Math.atan2(2 * line.lean, along * .88) * 180 / Math.PI;
+    return { quarter: horizontal ? 90 : 0, tilt: horizontal ? angle : -angle, score: line.score };
+  }
+  const vertical = candidate(false), horizontal = candidate(true);
+  if (!vertical) return horizontal;
+  if (!horizontal) return vertical;
+  const [best, other] = vertical.score >= horizontal.score ? [vertical, horizontal] : [horizontal, vertical];
+  return best.score >= other.score * 1.6 ? best : null;
 }
 
 export function fitPanelAxis(pixels: ImageData, horizontal: boolean, start: number, end: number,

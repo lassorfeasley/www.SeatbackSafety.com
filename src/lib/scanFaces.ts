@@ -45,3 +45,18 @@ export function taggedScanForFace(images: { id: string; label: string; imageUrl:
   const tag = (face.panelIndex + 1) * (face.side === 'back' ? -1 : 1);
   return images.find(image => image.imageUrl && tagsInScan(image.label).includes(tag))?.id ?? null;
 }
+
+// Keep the card's physical numbering when a single source contains only part
+// of a spread, or the same scan supplies several faces.
+export function assignedFaceScans(
+  images: { id: string; label: string; imageUrl: string }[],
+  slots: { panelIndex: number; side: 'front' | 'back'; imageId: string | null }[],
+) {
+  const assignments: { face: number; imageId: string }[] = [];
+  for (const slot of slots) {
+    const id = slot.imageId ?? taggedScanForFace(images, slot);
+    if (!id || !images.some(img => img.id === id && img.imageUrl)) return null;
+    assignments.push({ face: (slot.panelIndex + 1) * (slot.side === 'front' ? 1 : -1), imageId: id });
+  }
+  return assignments.length ? assignments : null;
+}

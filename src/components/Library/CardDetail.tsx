@@ -607,7 +607,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
       </header>
       {isEditing && !isUnstructured && hasScans && !uploadingScans && (
         <ScanLayoutReview key={cardId + scanBatch} cardId={cardId} scans={card.scans} savedPanels={card.panels}
-          autoStart={uploadedBatch === scanBatch}
+          panelCount={panelCount} isBooklet={card.is_booklet} autoStart={uploadedBatch === scanBatch}
           onSaved={() => { setUploadedBatch(''); void refreshCard(); }} />
       )}
 

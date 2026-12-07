@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SafetyCardWizard } from '@/components/Wizard';
-import { proposePanels, type PanelDraft } from '@/lib/autoPanels';
+import { assignedFaceScans } from '@/lib/scanFaces';
+import { proposeAssignedPanels, proposePanels, type PanelDraft } from '@/lib/autoPanels';
 import type { ScanInfo } from '@/lib/safetyCardService';
 
 import { PanelDraftComparison } from './PanelDraftComparison';
@@ -9,13 +10,15 @@ import type { Panel } from '@/components/FoldEditor/types';
 
 interface Props {
   savedPanels: Panel[];
+  panelCount: number;
+  isBooklet: boolean;
   cardId: string;
   scans: ScanInfo[];
   autoStart: boolean;
   onSaved: () => void;
 }
 
-export function ScanLayoutReview({ cardId, scans, savedPanels, autoStart, onSaved }: Props) {
+export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBooklet, autoStart, onSaved }: Props) {
   const [attempt, setAttempt] = useState(autoStart ? 1 : 0);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
@@ -42,7 +45,20 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, autoStart, onSave
           return { id: scan.id, imageUrl: scan.url, rotation: 0, label: scan.original_filename ?? 'Scan',
             imageFile: null, imageDimensions: { width: scan.width_px, height: scan.height_px } };
         });
-        const proposal = await proposePanels(images, request.signal, setProgress);
+        const faces = Array.from({ length: panelCount }, (_, panelIndex) =>
+          (['front', 'back'] as const).map(side => ({ panelIndex, side, imageId: null }))).flat();
+        const assigned = assignedFaceScans(images, faces);
+        let proposal: PanelDraft;
+        if (assigned) {
+          const slots: PanelDraft['slots'] = [];
+          const requested = new Set(assigned.map(a => a.face));
+          await proposeAssignedPanels(images, assigned, requested, panelCount, isBooklet, request.signal,
+            setProgress, crops => slots.push(...crops));
+          if (!slots.length) throw new Error('Could not locate the assigned faces. Retry or crop manually.');
+          proposal = { slots, count: panelCount, booklet: isBooklet, cover: null };
+        } else {
+          proposal = await proposePanels(images, request.signal, setProgress);
+        }
         if (!request.signal.aborted) setDraft(proposal);
       } catch (err) {
         if (!request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not analyze the scans.');
@@ -51,7 +67,7 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, autoStart, onSave
       }
     }, 0);
     return () => { clearTimeout(timer); request.abort(); };
-  }, [attempt]);
+  }, [attempt, panelCount, isBooklet]);
 
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-6 py-2" aria-label="Automatic scan layout">
