@@ -7,13 +7,13 @@ import {
   buildCompositeStrip,
   extractSquareCropToBlob,
   panelIdForCompositeCrop,
+  panelsForSocialStrip,
   type CompositeStripResult,
 } from '@/lib/socialCompositeStrip';
 import { supabase } from '@/lib/supabase';
 import { createSocialCrop, type SocialCrop } from '@/lib/socialCropService';
 import { cn } from '@/lib/utils';
 import type { CardDetailData } from '@/lib/safetyCardService';
-import type { Panel } from '@/components/FoldEditor/types';
 
 const INSTAGRAM_SQUARE_MIN_PX = 400;
 const CROPPER_MIN_ZOOM = 0.5;
@@ -63,9 +63,7 @@ export const SocialCropper: React.FC<SocialCropperProps> = (props) => {
 
   const currentSidePanels = useMemo(() => {
     if (props.mode !== 'panels') return [];
-    return props.cardDetail.panels
-      .filter((p: Panel) => p.side === side)
-      .sort((a: Panel, b: Panel) => a.panel_index - b.panel_index);
+    return panelsForSocialStrip(props.cardDetail, side);
   }, [props.mode, props.mode === 'panels' ? props.cardDetail : null, side]);
 
   const imageUrl = props.mode === 'scan' ? props.scanUrl : composite?.dataUrl ?? null;

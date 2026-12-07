@@ -7,6 +7,13 @@ export interface PanelOffset {
   width: number;
 }
 
+export function panelsForSocialStrip(card: CardDetailData, side: Panel['side']): Panel[] {
+  const reverse = side === 'back' && !card.is_booklet;
+  return card.panels
+    .filter(panel => panel.side === side)
+    .sort((a, b) => reverse ? b.panel_index - a.panel_index : a.panel_index - b.panel_index);
+}
+
 /**
  * Safe pixel-area budget for a single off-screen canvas.
  * Chrome allows ~268 M pixels, Safari ~67 M on iOS / ~268 M on macOS.

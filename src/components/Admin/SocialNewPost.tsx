@@ -21,6 +21,7 @@ import {
 } from '@/lib/socialService';
 import {
   buildCompositeStrip,
+  panelsForSocialStrip,
   extractSquareCropToBlob,
   panelIdForCompositeCrop,
   type CompositeStripResult,
@@ -187,9 +188,7 @@ export const SocialNewPost: React.FC<{
 
   const currentSidePanels = useMemo(() => {
     if (!cardDetail) return [];
-    return cardDetail.panels
-      .filter((p) => p.side === lightboxSide)
-      .sort((a, b) => a.panel_index - b.panel_index);
+    return panelsForSocialStrip(cardDetail, lightboxSide);
   }, [cardDetail, lightboxSide]);
 
   /** Viewport-only scale so the high-res composite fits on screen; canvas pixels stay full resolution. */
