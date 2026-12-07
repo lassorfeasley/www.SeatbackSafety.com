@@ -32,3 +32,25 @@ export function panelGeometry(corners: unknown, width: number, height: number, b
   if (right - x < 2 || bottom - y < 2) return null;
   return { rotation: total * 180 / Math.PI, x, y, width: right - x, height: bottom - y };
 }
+
+type Box = { x: number; y: number; width: number; height: number };
+
+export function guidedSnapRegion<T extends Box>(data: { bounds?: unknown; uncertain?: unknown } | null,
+  region: T, detail: Box, full: Box, width: number | null, height: number | null) {
+  const box = data?.bounds;
+  if (data?.uncertain !== false || !Array.isArray(box) || box.length !== 4 ||
+      !box.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000)) return null;
+  const left = detail.x + box[0] * detail.width / 1000, top = detail.y + box[1] * detail.height / 1000;
+  const w = (box[2] - box[0]) * detail.width / 1000, h = (box[3] - box[1]) * detail.height / 1000;
+  // A snap refines the indicated face. Discard jumps to another panel or
+  // proposals inconsistent with a dimension measured on the opposite face.
+  if (w < Math.max(2, region.width * .5) || h < Math.max(2, region.height * .5) || Math.abs(left + w/2 - region.x - region.width/2) > region.width * .4 ||
+      Math.abs(top + h/2 - region.y - region.height/2) > region.height * .4 ||
+      (width !== null && Math.abs(w - width) > width * .12) ||
+      (height !== null && Math.abs(h - height) > height * .12)) return null;
+  const fittedWidth = width ?? Math.round(w), fittedHeight = height ?? Math.round(h);
+  if (fittedWidth > Math.round(full.width) || fittedHeight > Math.round(full.height)) return null;
+  return { ...region, width: fittedWidth, height: fittedHeight,
+    x: Math.max(0, Math.min(Math.round(full.width) - fittedWidth, Math.round(left + (w - fittedWidth)/2))),
+    y: Math.max(0, Math.min(Math.round(full.height) - fittedHeight, Math.round(top + (h - fittedHeight)/2))) };
+}

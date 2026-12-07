@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { nextUncroppedFace, outerPanelSide } from './cropOrder';
 import { WholeCardFit } from './WholeCardFit';
-import { facesInScanName } from '@/lib/scanFaces';
+import { associatedScanFaces, facesInScanName } from '@/lib/scanFaces';
 import { AutoStraighten } from './AutoStraighten';
 import { PanelSnapControls } from './PanelSnapControls';
 import { CropCanvas } from '@/components/PanelCropper/CropCanvas';
@@ -22,6 +22,7 @@ import type { CropStepProps, PanelSlot, LibraryImage } from './types';
 import type { CropRegion, ImageDimensions } from '@/components/PanelCropper/types';
 
 export const CropStep: React.FC<CropStepProps> = ({
+  cover,
   panelCount,
   slots,
   images,
@@ -75,6 +76,7 @@ export const CropStep: React.FC<CropStepProps> = ({
 
     return (
       <CropSession
+        cover={cover}
         activeSlot={activeSlot}
         panelCount={panelCount}
         slots={slots}
@@ -350,9 +352,10 @@ const PanelPlaceholder: React.FC<PanelPlaceholderProps> = ({
 // ─── CropSession ─────────────────────────────────────────────────
 
 interface CropSessionProps {
+  cover: CropStepProps['cover'];
   activeSlot: { panelIndex: number; side: 'front' | 'back' };
   panelCount: number;
-  slots: { panelIndex: number; side: 'front' | 'back'; cropRegion: CropRegion | null }[];
+  slots: PanelSlot[];
   images: LibraryImage[];
   selectedImageId: string | null;
   cropWidth: number | null;
@@ -378,6 +381,7 @@ interface CropSessionProps {
 }
 
 const CropSession: React.FC<CropSessionProps> = ({
+  cover,
   activeSlot,
   panelCount,
   slots: allSlots,
@@ -612,7 +616,8 @@ const CropSession: React.FC<CropSessionProps> = ({
           <WholeCardFit autoSnap={autoSnap} key={slotKey + selectedImage.id} image={sourceImage} region={region} rotation={localRotation}
             width={dimensionsLocked ? oppositeWidth : null} height={cropHeight}
             onChange={(adjusted, angle) => { setRegion(adjusted); setLocalRotation(angle); setStraightenMode(false); }} /> :
-          <PanelSnapControls outerSide={outerPanelSide(panelCount, !!isBooklet, activeSlot)} autoSnap={autoSnap} key={slotKey + selectedImage.id} image={sourceImage}
+          <PanelSnapControls context={{ panelCount, isCover: cover.side === activeSlot.side && cover.spreadIndex === activeSlot.panelIndex, isBooklet: !!isBooklet, face: activeSlot, slots: allSlots,
+            imageId: selectedImage.id, scanFaces: associatedScanFaces([selectedImage.label], []) }} outerSide={outerPanelSide(panelCount, !!isBooklet, activeSlot)} autoSnap={autoSnap} key={slotKey + selectedImage.id} image={sourceImage}
           region={region} rotation={localRotation} width={dimensionsLocked ? oppositeWidth : null} height={cropHeight}
           onChange={(adjusted, rotation) => { setRegion(adjusted); setLocalRotation(rotation); setStraightenMode(false); }} />)}
 

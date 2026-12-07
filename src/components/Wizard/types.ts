@@ -147,6 +147,7 @@ export interface ImageLibraryStepProps {
 }
 
 export interface CropStepProps {
+  cover: CoverDesignation;
   panelCount: number;
   slots: PanelSlot[];
   images: LibraryImage[];

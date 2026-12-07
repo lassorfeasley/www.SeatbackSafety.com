@@ -39,3 +39,15 @@ test('a faint crease in white paper wins over a nearer colored illustration bord
     if (span) assert.equal(box.high - box.low, span);
   }
 });
+
+test('a highlighted horizontal fold on tinted stock beats a nearby printed step', () => {
+  const width = 240, height = 160, data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const color = y === 55 ? [170, 195, 125] : y >= 65 ? [100, 140, 100] : [165, 190, 120];
+      data.set(color, (y * width + x) * 4);
+    }
+  }
+  const fit = fitPanelAxis({ width, height, data }, true, 2, 238, 65, 145, null, 16);
+  assert.equal(fit.low, 55);
+});

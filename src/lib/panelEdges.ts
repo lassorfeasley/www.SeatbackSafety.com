@@ -19,32 +19,37 @@ function lineScore(pixels: ImageData, horizontal: boolean, start: number, end: n
 
 // A shallow paper crease produces a ridge or shadow with similar paper on both
 // sides. Measure it across the panel, allowing a small lean in the scanned fold.
-function creaseNear(pixels: ImageData, top: number, bottom: number, hint: number, radius: number) {
+function creaseNear(pixels: ImageData, horizontal: boolean, top: number, bottom: number, hint: number, radius: number) {
   const {width, height, data} = pixels;
+  const across = horizontal ? height : width, along = horizontal ? width : height;
+  const stride = horizontal ? width : 1;
   const first = Math.max(8, Math.ceil(hint - radius));
-  const last = Math.min(width - 9, Math.floor(hint + radius));
+  const last = Math.min(across - 9, Math.floor(hint + radius));
   const length = last - first + 1;
   if (length < 1 || bottom - top < 30) return null;
   const rows = 64;
   const evidence = new Float32Array(rows * length);
   for (let row = 0; row < rows; row++) {
     const y = Math.round(top + (bottom - top) * (.06 + .88 * row / (rows - 1)));
-    if (y < 0 || y >= height) continue;
+    if (y < 0 || y >= along) continue;
     for (let x = first; x <= last; x++) {
-      const i = (y * width + x) * 4;
-      // Compare neutral paper flanking the line in every channel. Colored
-      // artwork and abrupt ink-to-paper steps should contribute no evidence.
-      const left = i - 6 * 4, right = i + 6 * 4;
-      let low = 255, high = 0, difference = 0;
+      const i = (horizontal ? x * width + y : y * width + x) * 4;
+      // Similar colors on both flanks and a coherent luminance change
+      // through the middle can reveal either a shadow or a highlight.
+      const left = i - 24 * stride, right = i + 24 * stride;
+      let flankDifference = 0, minChange = Infinity, maxChange = -Infinity, total = 0;
       for (let channel = 0; channel < 3; channel++) {
         const a = data[left + channel], b = data[right + channel];
-        low = Math.min(low, a, b);
-        high = Math.max(high, a, b);
-        difference += (a + b) / 2 - data[i + channel];
+        const change = (a + b) / 2 - data[i + channel];
+        flankDifference = Math.max(flankDifference, Math.abs(a - b));
+        minChange = Math.min(minChange, change);
+        maxChange = Math.max(maxChange, change);
+        total += change;
       }
-      if (low < 145 || high - low > 26) continue;
-      const dark = difference / 3;
-      if (dark >= 2 && dark <= 28) evidence[row * length + x - first] = Math.min(10, dark);
+      const contrast = Math.abs(total / 3);
+      if (flankDifference <= 12 && maxChange - minChange <= 10 && contrast >= 2 && contrast <= 28) {
+        evidence[row * length + x - first] = Math.min(10, contrast);
+      }
     }
   }
   let bestScore = 0;
@@ -86,8 +91,8 @@ export function fitPanelAxis(pixels: ImageData, horizontal: boolean, start: numb
     }
     return { value: best, found: Number(bestScore > 0) };
   }
-  const leftFold = horizontal ? null : creaseNear(pixels, start, end, low, radius);
-  const rightFold = horizontal ? null : creaseNear(pixels, start, end, high, radius);
+  const leftFold = creaseNear(pixels, horizontal, start, end, low, radius);
+  const rightFold = creaseNear(pixels, horizontal, start, end, high, radius);
   if (lockedSpan !== null) {
     if (leftFold || rightFold) {
       const x = leftFold && leftFold.score >= (rightFold?.score ?? 0) ? leftFold.value : rightFold!.value - lockedSpan;

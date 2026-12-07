@@ -51,7 +51,9 @@ function anchorPaperEdges(fit: ReturnType<typeof fitPanelAxis>, low: number, hig
 export function snapPanel(img: HTMLImageElement, region: CropRegion, rotation: number,
   locks: {width: number | null; height: number | null}, outerSide: 'left' | 'right' | null) {
   const full = bounds(img.width, img.height, rotation);
-  const edge = outerSide && outerScanEdge(img, rotation, outerSide, region.y + region.height / 2);
+  const candidate = outerSide && outerScanEdge(img, rotation, outerSide, region.y + region.height / 2);
+  const hint = outerSide === 'left' ? region.x : region.x + region.width;
+  const edge = candidate && Math.abs(candidate.x - hint) <= region.width * .4 ? candidate : null;
   if (edge && outerSide) {
     const span = locks.width ?? region.width;
     const anchored = outerSide === 'left' ? edge.x : edge.x - span;

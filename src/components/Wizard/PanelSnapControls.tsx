@@ -1,10 +1,12 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { CropRegion } from '@/components/PanelCropper/types';
 import { Button } from '@/components/ui/button';
 import { useFirstCropSnap } from './useFirstCropSnap';
 import { snapPanel } from '@/lib/snapPanel';
+import { guidedPanelSnap, type PanelSnapContext } from '@/lib/panelSnapVision';
 
 interface Props {
+  context: PanelSnapContext;
   outerSide: 'left' | 'right' | null;
   autoSnap: boolean;
   image: HTMLImageElement | null;
@@ -15,22 +17,43 @@ interface Props {
   onChange: (region: CropRegion, rotation: number) => void;
 }
 
-export function PanelSnapControls({ outerSide, autoSnap, image, region, rotation, width, height, onChange }: Props) {
+export function PanelSnapControls({ context, outerSide, autoSnap, image, region, rotation, width, height, onChange }: Props) {
   const [choices, setChoices] = useState<{ left: CropRegion; right: CropRegion } | null>(null);
   const [feedback, setFeedback] = useState('');
   const [undo, setUndo] = useState<{ before: CropRegion; angle: number; after: CropRegion; appliedAngle: number; message: string }>();
   const canUndo = undo && undo.after === region && undo.appliedAngle === rotation;
+  const request = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
   useLayoutEffect(() => {
+    setBusy(false);
     setFeedback('');
     setChoices(null);
-  }, [region, rotation, image, width, height]);
+    return () => request.current?.abort();
+  }, [region, rotation, image, width, height, context.panelCount, context.isBooklet, context.isCover, context.slots]);
 
-  function snap() {
+  async function snap() {
     if (!region || !image) return;
-    setFeedback('');
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setFeedback('Checking panel edges and folds…');
     setChoices(null);
     try {
-      const result = snapPanel(image, region, rotation, { width, height }, outerSide);
+      let result;
+      try {
+        const proposed = await guidedPanelSnap(image, region, rotation, width, height, context, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!proposed) {
+          setFeedback('The fold or paper edge is unclear. Adjust the crop manually.');
+          return;
+        }
+        result = { region: proposed, rotation, choices: null, alignmentMessage: 'Aligned to the panel boundaries. Review before saving.' };
+      } catch {
+        if (controller.signal.aborted) return;
+        result = snapPanel(image, region, rotation, { width, height }, outerSide);
+        result.alignmentMessage = 'Vision unavailable. ' + (result.alignmentMessage || 'Used local edge detection. Review before saving.');
+      }
       if (result.choices) {
         setChoices(result.choices);
         setFeedback('The box straddles a possible fold. Which panel do you want?');
@@ -47,6 +70,8 @@ export function PanelSnapControls({ outerSide, autoSnap, image, region, rotation
       onChange(result.region, result.rotation);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Could not snap this panel.');
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
   useFirstCropSnap(autoSnap && !!image, snap);
@@ -54,7 +79,7 @@ export function PanelSnapControls({ outerSide, autoSnap, image, region, rotation
   return <section className="flex flex-col gap-2 border-b p-4" aria-label="Refine panel selection">
     <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Panel edges</span>
     {!region && <p className="text-xs text-muted-foreground">Draw a crop near the panel edges. The first crop snaps automatically.</p>}
-    <Button type="button" variant="outline" size="sm" disabled={!region || !image} onClick={snap}>Snap to edges</Button>
+    <Button type="button" variant="outline" size="sm" disabled={!region || !image || busy} onClick={snap}>Snap to edges</Button>
     <div role="status" className="text-xs">{feedback || (canUndo ? undo.message : '')}</div>
     {choices && region && <div className="flex flex-col gap-1">
       {(['left', 'right'] as const).map(side => (

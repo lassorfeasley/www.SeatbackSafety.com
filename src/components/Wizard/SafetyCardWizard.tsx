@@ -887,6 +887,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
 
         {state.currentStep === 3 && state.cardMode !== 'unstructured' && (
           <CropStep
+            cover={state.cover}
             panelCount={state.panelCount}
             slots={state.slots}
             images={state.images}
