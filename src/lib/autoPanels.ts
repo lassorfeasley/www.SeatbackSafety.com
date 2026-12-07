@@ -1,6 +1,10 @@
+import { checkOrientation } from './scanOrientationQueue';
+import { orientationQuarter } from './scanOrientation';
 import { reviewPlacements } from './reviewPlacements';
 import { supabase } from './supabase';
 import { extractCropWithRotation } from '@/components/PanelCropper/utils';
+import { scanPaperCorners } from './scanAlignment';
+import { spreadBoundaries } from './panelEdges';
 import { panelGeometry } from './panelGeometry';
 import type { LibraryImage, PanelSlot } from '@/components/Wizard/types';
 
@@ -10,6 +14,16 @@ async function load(url: string) {
   img.src = url;
   await img.decode();
   return img;
+}
+
+async function cropThumbnail(img: HTMLImageElement, cropRegion: NonNullable<PanelSlot['cropRegion']>, rotation: number) {
+  const thumb = await extractCropWithRotation(img, cropRegion, rotation, { targetWidth: 280 });
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = reject;
+    reader.readAsDataURL(thumb);
+  });
 }
 
 async function preview(scan: LibraryImage, budget: number) {
@@ -75,13 +89,7 @@ export async function proposePanels(scans: LibraryImage[], signal: AbortSignal, 
       if (!geometry) continue;
       const {rotation, ...rect} = geometry;
       const cropRegion = { ...rect, id: crypto.randomUUID() };
-      const thumb = await extractCropWithRotation(img, cropRegion, rotation, { targetWidth: 280 });
-      const thumbnailUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = reject;
-        reader.readAsDataURL(thumb);
-      });
+      const thumbnailUrl = await cropThumbnail(img, cropRegion, rotation);
       slots.push({ panelIndex: p.panel - 1, side: p.side, imageId: scan.id, rotation,
         cropRegion, thumbnailUrl, dirty: true, suggestion: p.uncertain === false ? 'draft' : 'uncertain' });
     }
@@ -106,6 +114,53 @@ export async function proposePanels(scans: LibraryImage[], signal: AbortSignal, 
 
 export type PanelDraft = Awaited<ReturnType<typeof proposePanels>>;
 
+// Keep the tagged face editable even if the remote planner misses it. All
+// locally estimated boundaries need a human check, including equal-width guesses.
+async function localAssignedCrops(scan: LibraryImage, faces: number[], missing: Set<number>, booklet: boolean, signal: AbortSignal) {
+  const img = await load(scan.imageUrl);
+  signal.throwIfAborted();
+  const corners = scanPaperCorners(img);
+  const first = ((-Math.round(scan.rotation / 90) % 4) + 4) % 4;
+  const outline = corners && panelGeometry([...corners.slice(first), ...corners.slice(0, first)], img.width, img.height);
+  const rotation = outline?.rotation ?? scan.rotation;
+  const angle = rotation * Math.PI / 180;
+  const w = img.width * Math.abs(Math.cos(angle)) + img.height * Math.abs(Math.sin(angle));
+  const h = img.height * Math.abs(Math.cos(angle)) + img.width * Math.abs(Math.sin(angle));
+  const paper = outline ?? { x: 0, y: 0, width: Math.round(w), height: Math.round(h) };
+  // Upright fold-outs run in signed ascending order on both sides. A
+  // booklet spread pairs a negative (left) face with a positive (right) face.
+  const ordered = [...faces].sort((a, b) => a - b);
+  const spread = booklet ? ordered.length === 2 && ordered[0] < 0 && ordered[1] === 1 - ordered[0]
+    : ordered.every(face => Math.sign(face) === Math.sign(ordered[0]));
+  let edges = [0, 1];
+  if (spread && ordered.length > 1) {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1200 / Math.max(paper.width, paper.height));
+    canvas.width = Math.max(1, Math.round(paper.width * scale));
+    canvas.height = Math.max(1, Math.round(paper.height * scale));
+    const ctx = canvas.getContext('2d')!;
+    ctx.scale(canvas.width / paper.width, canvas.height / paper.height);
+    ctx.translate(w / 2 - paper.x, h / 2 - paper.y);
+    ctx.rotate(angle);
+    ctx.drawImage(img, -img.width / 2, -img.height / 2);
+    edges = spreadBoundaries(ctx.getImageData(0, 0, canvas.width, canvas.height), ordered.length);
+  }
+  const slots: PanelSlot[] = [];
+  for (const [index, face] of ordered.entries()) {
+    if (!missing.has(face)) continue;
+    signal.throwIfAborted();
+    const part = spread ? index : 0;
+    const left = Math.round(edges[part] * paper.width);
+    const width = Math.round(edges[part + 1] * paper.width) - left;
+    if (width < 2) continue;
+    const cropRegion = { id: crypto.randomUUID(), x: paper.x + left, y: paper.y, width, height: paper.height };
+    slots.push({ panelIndex: Math.abs(face) - 1, side: face > 0 ? 'front' : 'back', imageId: scan.id,
+      cropRegion, rotation, thumbnailUrl: await cropThumbnail(img, cropRegion, rotation), dirty: true,
+      suggestion: 'uncertain', placementReview: { verdict: 'unclear' } });
+  }
+  return slots;
+}
+
 export async function proposeAssignedPanels(images: LibraryImage[], assignments: { face: number; imageId: string }[],
   missing: Set<number>, panelCount: number, isBooklet: boolean, signal: AbortSignal,
   progress: (message: string) => void, onCrops: (slots: PanelSlot[]) => void) {
@@ -115,12 +170,29 @@ export async function proposeAssignedPanels(images: LibraryImage[], assignments:
     const image = images.find(img => img.id === imageId);
     if (!image) continue;
     const faces = assignments.filter(a => a.imageId === imageId).map(a => a.face);
-    progress(`Finding panel crops on scan ${i + 1} of ${sources.length}…`);
+    progress(`Orienting scan ${i + 1} of ${sources.length}…`);
     try {
-      const scan = { ...image, rotation: image.rotation || image.orientedPreview || 0 };
-      const draft = await proposePanels([scan], signal, message => progress(`Scan ${i + 1} of ${sources.length} · ${message}`), { faces, panelCount, isBooklet });
-      signal.throwIfAborted();
-      onCrops(draft.slots.filter(s => missing.has((s.panelIndex + 1) * (s.side === 'front' ? 1 : -1))));
+      let rotation = image.rotation || image.orientedPreview;
+      if (rotation === undefined) {
+        const measured = await checkOrientation(image.id, image.imageFile ?? image.imageUrl).catch(() => null);
+        signal.throwIfAborted();
+        rotation = measured ? orientationQuarter(measured, 0) - (measured.tilt ?? 0) : 0;
+      }
+      const scan = { ...image, rotation };
+      const remaining = new Set(faces.filter(face => missing.has(face)));
+      try {
+        const draft = await proposePanels([scan], signal, message => progress(`Scan ${i + 1} of ${sources.length} · ${message}`), { faces, panelCount, isBooklet });
+        signal.throwIfAborted();
+        onCrops(draft.slots.filter(s => remaining.delete((s.panelIndex + 1) * (s.side === 'front' ? 1 : -1))));
+      } catch {
+        signal.throwIfAborted();
+      }
+      if (remaining.size) {
+        progress(`Fitting remaining faces on scan ${i + 1} to paper edges and creases…`);
+        const local = await localAssignedCrops(scan, faces, remaining, isBooklet, signal);
+        signal.throwIfAborted();
+        onCrops(local);
+      }
     } catch {
       signal.throwIfAborted();
       // Keep successful crops if another source is unreadable or ambiguous.

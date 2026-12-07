@@ -119,7 +119,7 @@ export const CropStep: React.FC<CropStepProps> = ({
     const region = preferred[index]?.cropRegion ?? frontSlots[index]?.cropRegion ?? backSlots[index]?.cropRegion;
     return region ? region.width / region.height : 3 / 4;
   };
-  const unused = images.filter(img => !slots.some(s => s.cropRegion && s.imageId === img.id)).length;
+  const unused = images.filter(img => !slots.some(s => s.imageId === img.id)).length;
 
   return (
     <div className="flex flex-col h-full p-3 gap-2">
@@ -182,6 +182,7 @@ export const CropStep: React.FC<CropStepProps> = ({
               panelIndex={panelIdx}
               side="front"
               slot={slot}
+              source={images.find(img => img.id === slot?.imageId)}
               totalPanels={panelCount}
               aspectRatio={getAspectRatio(panelIdx, 'front')}
               slots={slots} onSwap={onSwap}
@@ -213,6 +214,7 @@ export const CropStep: React.FC<CropStepProps> = ({
                 panelIndex={panelIdx}
                 side="back"
                 slot={backSlots[panelIdx]}
+                source={images.find(img => img.id === backSlots[panelIdx]?.imageId)}
                 totalPanels={panelCount}
                 aspectRatio={getAspectRatio(panelIdx, 'back')}
               slots={slots} onSwap={onSwap}
@@ -233,6 +235,7 @@ interface PanelPlaceholderProps {
   panelIndex: number;
   side: 'front' | 'back';
   slot: PanelSlot | null;
+  source?: LibraryImage;
   slots: PanelSlot[];
   onSwap?: CropStepProps['onSwap'];
   totalPanels: number;
@@ -246,7 +249,7 @@ const PanelPlaceholder: React.FC<PanelPlaceholderProps> = ({
   side,
   slot,
   totalPanels,
-  slots, onSwap,
+  source, slots, onSwap,
   aspectRatio,
   onClick,
   onClear,
@@ -334,6 +337,12 @@ const PanelPlaceholder: React.FC<PanelPlaceholderProps> = ({
                 </span>
               </div>
             </div>
+          </>
+        ) : source ? (
+          <>
+            <img src={source.thumbnailUrl || source.imageUrl} alt={source.label}
+              className="h-full w-full object-contain opacity-60" style={{ transform: `rotate(${source.rotation || source.orientedPreview || 0}deg)` }} />
+            <span className="absolute bottom-1 rounded bg-background px-2 py-1 text-xs">Panel {panelIndex + 1} · Assigned scan</span>
           </>
         ) : (
           <div className="flex flex-col items-center justify-center gap-1.5 p-2">

@@ -19,7 +19,8 @@ interface Props {
 }
 
 export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBooklet, autoStart, onSaved }: Props) {
-  const [attempt, setAttempt] = useState(autoStart ? 1 : 0);
+  const [attempt, setAttempt] = useState(0);
+  const [cancelled, setCancelled] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
   const [draft, setDraft] = useState<PanelDraft | null>(null);
@@ -35,7 +36,7 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBoo
   latestScans.current = scans;
 
   useEffect(() => {
-    if (!attempt) return;
+    if (cancelled || (!autoStart && !attempt)) return;
     const request = new AbortController();
     const timer = window.setTimeout(async () => {
       setError('');
@@ -59,7 +60,10 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBoo
         } else {
           proposal = await proposePanels(images, request.signal, setProgress);
         }
-        if (!request.signal.aborted) setDraft(proposal);
+        if (!request.signal.aborted) {
+          setDraft(proposal);
+          if (autoStart) setReviewing(true);
+        }
       } catch (err) {
         if (!request.signal.aborted) setError(err instanceof Error ? err.message : 'Could not analyze the scans.');
       } finally {
@@ -67,25 +71,25 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBoo
       }
     }, 0);
     return () => { clearTimeout(timer); request.abort(); };
-  }, [attempt, panelCount, isBooklet]);
+  }, [attempt, panelCount, isBooklet, autoStart, cancelled]);
 
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-6 py-2" aria-label="Automatic scan layout">
       <p role="status" className="text-sm">
         {progress || error || (draft ? `${draft.slots.length} panel faces ready for review` : 'Automatic scan layout')}
       </p>
-      {progress ? <Button size="sm" variant="outline" onClick={() => { setAttempt(0); setProgress(''); }}>Cancel analysis</Button>
+      {progress ? <Button size="sm" variant="outline" onClick={() => { setCancelled(true); setProgress(''); }}>Cancel analysis</Button>
         : draft ? <div className="flex gap-2">
           {savedPanels.length > 0 && <Button size="sm" onClick={() => setComparing(true)}>Compare with saved crops</Button>}
           <Button size="sm" variant={savedPanels.length ? 'outline' : 'default'} onClick={() => setReviewing(true)}>Review panels</Button>
         </div>
-        : <Button size="sm" variant="outline" onClick={() => setAttempt(n => n + 1)}>{error ? 'Retry analysis' : savedPanels.length ? 'Test original scans' : 'Suggest panel layout'}</Button>}
+        : <Button size="sm" variant="outline" onClick={() => { setCancelled(false); setAttempt(n => n + 1); }}>{error ? 'Retry analysis' : savedPanels.length ? 'Test original scans' : 'Suggest panel layout'}</Button>}
       {comparing && draft && <PanelDraftComparison saved={savedPanels} scans={scans} draft={draft} onClose={() => setComparing(false)} />}
       {reviewing && draft && (
         <dialog ref={dialog} className="fixed inset-0 m-0 h-dvh w-screen max-h-none max-w-none bg-background p-0 text-foreground" aria-label="Review panel layout" onCancel={e => e.preventDefault()}>
           <SafetyCardWizard editCardId={cardId} initialStep={3} panelDraft={draft}
             onBackToLibrary={() => setReviewing(false)}
-            onSaveComplete={() => { setReviewing(false); setDraft(null); onSaved(); }} />
+            onSaveComplete={() => { setReviewing(false); setAttempt(0); setDraft(null); onSaved(); }} />
         </dialog>
       )}
     </section>

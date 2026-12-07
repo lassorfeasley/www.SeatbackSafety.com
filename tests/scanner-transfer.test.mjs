@@ -44,12 +44,12 @@ test('crop canvas uses side-specific tags and leaves unmatched faces empty', () 
   assert.equal(taggedScanForFace(images, { panelIndex: 2, side: 'back' }), null);
 });
 
-test('batch cropping waits for all face assignments and honors the chosen source', async () => {
+test('batch cropping starts for available faces and honors the chosen source', async () => {
   const { assignedFaceScans } = await import('../src/lib/scanFaces.ts');
   const images = ['scan-0001 [Front 1-2].jpg', 'scan-0002 [Back 1].jpg', 'separate.jpg']
     .map((label, i) => ({ label, id: String(i), imageUrl: 'blob:' + i }));
   const slots = [1, 2, -1, -2].map(n => ({ panelIndex: Math.abs(n) - 1, side: n > 0 ? 'front' : 'back', imageId: null }));
-  assert.equal(assignedFaceScans(images, slots), null);
+  assert.deepEqual(assignedFaceScans(images, slots).map(a => a.face), [1, 2, -1]);
   slots[3].imageId = '2';
   assert.deepEqual(assignedFaceScans(images, slots), [
     { face: 1, imageId: '0' }, { face: 2, imageId: '0' }, { face: -1, imageId: '1' }, { face: -2, imageId: '2' },
@@ -57,5 +57,17 @@ test('batch cropping waits for all face assignments and honors the chosen source
   slots[1].imageId = '2';
   assert.equal(assignedFaceScans(images, slots)[1].imageId, '2');
   images[2].imageUrl = '';
-  assert.equal(assignedFaceScans(images, slots), null);
+  assert.deepEqual(assignedFaceScans(images, slots).map(a => a.face), [1, -1]);
+});
+
+test('a later tagged scan fills its slots and preserves manual choices and cleared crops', async () => {
+  const { placeTaggedScans } = await import('../src/lib/scanFaces.ts');
+  const image = { id: 'scan', label: 'scan-0002 [Back 1-3].jpg', imageUrl: 'blob:scan' };
+  const slots = [0, 1, 2].map(panelIndex => ({ panelIndex, side: 'back', imageId: null }));
+  slots[1].imageId = 'manual';
+  slots[2].dirty = true;
+  const placed = placeTaggedScans([image], slots);
+  assert.deepEqual(placed.map(s => s.imageId), ['scan', 'manual', null]);
+  assert.equal(placed[1], slots[1]);
+  assert.equal(placed[2], slots[2]);
 });

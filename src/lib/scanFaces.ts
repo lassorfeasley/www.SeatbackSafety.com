@@ -55,8 +55,18 @@ export function assignedFaceScans(
   const assignments: { face: number; imageId: string }[] = [];
   for (const slot of slots) {
     const id = slot.imageId ?? taggedScanForFace(images, slot);
-    if (!id || !images.some(img => img.id === id && img.imageUrl)) return null;
+    if (!id || !images.some(img => img.id === id && img.imageUrl)) continue;
     assignments.push({ face: (slot.panelIndex + 1) * (slot.side === 'front' ? 1 : -1), imageId: id });
   }
   return assignments.length ? assignments : null;
+}
+
+export function placeTaggedScans<T extends { panelIndex: number; side: 'front' | 'back'; imageId: string | null; dirty?: boolean }>(
+  images: Parameters<typeof taggedScanForFace>[0], slots: T[],
+) {
+  return slots.map(slot => {
+    if (slot.imageId || slot.dirty) return slot;
+    const imageId = taggedScanForFace(images, slot);
+    return imageId ? { ...slot, imageId } : slot;
+  });
 }

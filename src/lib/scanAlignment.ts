@@ -51,7 +51,11 @@ function paperEdges({ width, height, data }: ImageData) {
 }
 
 export function paperTilt(image: ImageData): number | null {
-  const estimates = paperEdges(image).map(edge => edge.angle);
+  return consensusTilt(paperEdges(image));
+}
+
+function consensusTilt(edges: ReturnType<typeof paperEdges>) {
+  const estimates = edges.map(edge => edge.angle);
   const consensus = estimates.map(angle => estimates.filter(other => Math.abs(angle - other) < .45))
     .sort((a, b) => b.length - a.length)[0];
   return consensus && consensus.length >= 2 && consensus.length > estimates.length / 2 ? median(consensus) : null;
@@ -112,7 +116,7 @@ function measureOutline(image: HTMLImageElement) {
     }
     return supported >= 12;
   });
-  return { outerEdges, width: canvas.width, height: canvas.height, corners: cornersFromEdges(edges, canvas.width, canvas.height) };
+  return { outerEdges, tilt: consensusTilt(outerEdges), width: canvas.width, height: canvas.height, corners: cornersFromEdges(outerEdges, canvas.width, canvas.height) };
 }
 
 function scanOutline(image: HTMLImageElement) {
@@ -122,6 +126,10 @@ function scanOutline(image: HTMLImageElement) {
     outlines.set(image, outline);
   }
   return outline;
+}
+
+export function scanPaperTilt(image: HTMLImageElement) {
+  return scanOutline(image).tilt;
 }
 
 export function scanPaperCorners(image: HTMLImageElement) {

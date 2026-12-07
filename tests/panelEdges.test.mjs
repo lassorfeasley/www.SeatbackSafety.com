@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findStraddledFold, fitPanelAxis } from '../src/lib/panelEdges.ts';
+import { findStraddledFold, fitPanelAxis, spreadBoundaries } from '../src/lib/panelEdges.ts';
 
 test('a visible fold translates both edges of a locked panel after a lateral offset', () => {
   const width = 400, height = 150;
@@ -50,4 +50,16 @@ test('a highlighted horizontal fold on tinted stock beats a nearby printed step'
   }
   const fit = fitPanelAxis({ width, height, data }, true, 2, 238, 65, 145, null, 16);
   assert.equal(fit.low, 55);
+});
+
+test('batch crop boundaries follow a faint off-center fold and ignore a black printed frame', () => {
+  const width = 300, height = 200;
+  const data = new Uint8ClampedArray(width * height * 4).fill(230);
+  const line = (x, color) => {
+    for (let y = 0; y < height; y++) data.fill(color, (y * width + x) * 4, (y * width + x) * 4 + 3);
+  };
+  line(143, 0);
+  assert.deepEqual(spreadBoundaries({ width, height, data }, 2), [0, .5, 1]);
+  line(162, 222);
+  assert.deepEqual(spreadBoundaries({ width, height, data }, 2), [0, 162 / width, 1]);
 });

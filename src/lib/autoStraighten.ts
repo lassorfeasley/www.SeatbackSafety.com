@@ -5,7 +5,7 @@ import languageUrl from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.g
 import { confidentReading, readingLineScore, visualOrientation, type Reading, type ScanOrientation } from './scanOrientation';
 import { supabase } from './supabase';
 import { scanCrease } from './panelEdges';
-import { paperTilt } from './scanAlignment';
+import { scanPaperTilt } from './scanAlignment';
 
 function preview(source: HTMLImageElement | HTMLCanvasElement, rotation: number, limit: number) {
   const angle = rotation * Math.PI / 180, c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
@@ -70,7 +70,7 @@ export async function analyzeScan(image: HTMLImageElement, signal: AbortSignal) 
   const previous = recentResults.get(key);
   if (previous) return previous;
   const small = preview(image, 0, 1100);
-  const edgeTilt = paperTilt(small.getContext('2d')!.getImageData(0, 0, small.width, small.height));
+  const edgeTilt = scanPaperTilt(image);
   const level = edgeTilt ? preview(image, -edgeTilt, 1100) : small;
   const crease = scanCrease(level.getContext('2d')!.getImageData(0, 0, level.width, level.height));
   const creaseQuarter = crease?.quarter ?? null;

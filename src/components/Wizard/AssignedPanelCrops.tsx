@@ -18,7 +18,8 @@ export function AssignedPanelCrops(props: Props) {
   const [attempt, setAttempt] = useState(0);
   const [progress, setProgress] = useState('');
   const [finished, setFinished] = useState(false);
-  const pending = props.slots.filter(s => !s.cropRegion);
+  const assigned = new Set(props.assignments.map(a => a.face));
+  const pending = props.slots.filter(s => !s.cropRegion && !s.dirty && assigned.has((s.panelIndex + 1) * (s.side === 'front' ? 1 : -1)));
 
   // The parent keys this job by the full assignment map. Orientation previews
   // and incremental crop results can re-render the wizard during a request.
@@ -29,7 +30,7 @@ export function AssignedPanelCrops(props: Props) {
     async function run() {
       const missing = new Set(slots.filter(s => !s.cropRegion && !s.dirty)
         .map(s => (s.panelIndex + 1) * (s.side === 'front' ? 1 : -1)));
-      if (!missing.size) return;
+      if (!assignments.some(a => missing.has(a.face))) return;
       setFinished(false);
       await proposeAssignedPanels(images, assignments, missing, panelCount, isBooklet, signal,
         setProgress, proposals => onCrops(proposals, slots)).catch(() => {});
@@ -46,7 +47,7 @@ export function AssignedPanelCrops(props: Props) {
   return <div className="flex items-center gap-3 border-b px-4 py-2 text-sm">
     <span role="status">{progress || (pending.length
       ? `${pending.length} ${pending.length === 1 ? 'face still needs a crop' : 'faces still need crops'}.`
-      : 'Panel crops are ready to review.')}</span>
+      : 'Assigned crops are ready to review.')}</span>
     {finished && props.onReview && <button className="underline" onClick={props.onReview}>Review all faces</button>}
     {finished && pending.some(slot => !slot.dirty) &&
       <button className="underline" onClick={() => setAttempt(n => n + 1)}>Retry missing crops</button>}

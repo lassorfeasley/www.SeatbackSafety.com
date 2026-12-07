@@ -98,6 +98,19 @@ export function scanCrease(pixels: ImageData) {
   return best.score >= other.score * 1.6 ? best : null;
 }
 
+// Return shared boundaries on a level spread. Where there is no ridge,
+// keep the estimated division for manual review instead of snapping to ink.
+export function spreadBoundaries(pixels: ImageData, count: number) {
+  const span = pixels.width / count;
+  const edges = [0];
+  for (let index = 1; index < count; index++) {
+    const hint = index * span;
+    const crease = creaseNear(pixels, false, 0, pixels.height - 1, hint, span * .35);
+    edges.push((crease?.value ?? hint) / pixels.width);
+  }
+  return [...edges, 1];
+}
+
 export function fitPanelAxis(pixels: ImageData, horizontal: boolean, start: number, end: number,
   low: number, high: number, lockedSpan: number | null, radius: number) {
   const limit = horizontal ? pixels.height : pixels.width;

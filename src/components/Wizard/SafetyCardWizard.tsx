@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { orientationQuarter } from '@/lib/scanOrientation';
 import { checkOrientation, fileOrientationId } from '@/lib/scanOrientationQueue';
-import { assignedFaceScans, associatedScanFaces, facesInScanName, taggedScanForFace } from '@/lib/scanFaces';
+import { assignedFaceScans, associatedScanFaces, facesInScanName, placeTaggedScans, taggedScanForFace } from '@/lib/scanFaces';
 import { readDraft, writeDraft } from '@/lib/intakeDraft';
 import type { PanelDraft } from '@/lib/autoPanels';
 import { StepIndicator } from './StepIndicator';
@@ -217,7 +217,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
             currentStep: 3 as const,
             panelCount,
             images,
-            slots,
+            slots: intake ? placeTaggedScans(images, slots) : slots,
             cropWidth: editData.cropWidth,
             cropHeight: editData.cropHeight,
             isBooklet: keepLayout || !panelDraft ? editData.isBooklet : panelDraft.booklet,
@@ -254,13 +254,14 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
     if (editLoading || !importedScans?.length || initialStep !== 3) return;
     setState(prev => {
       const added = importedScans.filter(scan => !prev.images.some(img => img.id === scan.id));
+      if (!added.length) return prev;
       const images = added.map(scan => ({ id: scan.id, imageFile: null, imageUrl: scan.url!,
         thumbnailUrl: scan.thumbnailUrl ?? undefined, label: scan.original_filename || 'Scan', rotation: 0,
         imageDimensions: { width: scan.width_px, height: scan.height_px } }));
       const slot = prev.activeSlot ?? nextUncroppedFace(prev.panelCount, prev.isBooklet, prev.slots) ?? prev.slots[0];
       const allImages = [...prev.images, ...images];
-      if (assignedFaceScans(allImages, prev.slots) && !prev.selectedImageId) {
-        return { ...prev, images: allImages, activeSlot: null, selectedImageId: null };
+      if (images.some(image => facesInScanName(image.label))) {
+        return { ...prev, images: allImages, slots: placeTaggedScans(allImages, prev.slots), activeSlot: null, selectedImageId: null };
       }
       const single = importedScans.length === 1 ? importedScans[0] : null;
       const selected = prev.selectedImageId ?? (slot && taggedScanForFace(allImages, slot))
