@@ -1,3 +1,4 @@
+import type { RefineCrop } from '@/lib/cropFeedback';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { CropRegion } from '@/components/PanelCropper/types';
 import { Button } from '@/components/ui/button';
@@ -6,6 +7,7 @@ import { snapPanel } from '@/lib/snapPanel';
 import { guidedPanelSnap, type PanelSnapContext } from '@/lib/panelSnapVision';
 
 interface Props {
+  refine: RefineCrop;
   context: PanelSnapContext;
   outerSide: 'left' | 'right' | null;
   autoSnap: boolean;
@@ -17,7 +19,7 @@ interface Props {
   onChange: (region: CropRegion, rotation: number) => void;
 }
 
-export function PanelSnapControls({ context, outerSide, autoSnap, image, region, rotation, width, height, onChange }: Props) {
+export function PanelSnapControls({refine,  context, outerSide, autoSnap, image, region, rotation, width, height, onChange }: Props) {
   const [choices, setChoices] = useState<{ left: CropRegion; right: CropRegion } | null>(null);
   const [feedback, setFeedback] = useState('');
   const [undo, setUndo] = useState<{ before: CropRegion; angle: number; after: CropRegion; appliedAngle: number; message: string }>();
@@ -59,15 +61,16 @@ export function PanelSnapControls({ context, outerSide, autoSnap, image, region,
         setFeedback('The box straddles a possible fold. Which panel do you want?');
         return;
       }
-      const adjusted = result.region;
+      const learned = refine('snap', result.region, result.rotation);
+      const adjusted = learned.region;
       if (adjusted.x === region.x && adjusted.y === region.y && adjusted.width === region.width &&
-          adjusted.height === region.height && Math.abs(result.rotation - rotation) < .001) {
+          adjusted.height === region.height && Math.abs(learned.rotation - rotation) < .001) {
         setFeedback(result.alignmentMessage || 'The proposed crop matches your selection.');
         return;
       }
-      setUndo({ before: region, angle: rotation, after: adjusted, appliedAngle: result.rotation,
+      setUndo({ before: region, angle: rotation, after: adjusted, appliedAngle: learned.rotation,
         message: result.alignmentMessage || 'Snapped to scan edges. Review before saving.' });
-      onChange(result.region, result.rotation);
+      onChange(adjusted, learned.rotation);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Could not snap this panel.');
     } finally {
@@ -84,9 +87,9 @@ export function PanelSnapControls({ context, outerSide, autoSnap, image, region,
     {choices && region && <div className="flex flex-col gap-1">
       {(['left', 'right'] as const).map(side => (
         <Button key={side} type="button" variant="outline" size="sm" onClick={() => {
-          const after = choices[side];
-          setUndo({ before: region, angle: rotation, after, appliedAngle: rotation, message: 'Aligned to the selected side of the fold. Review before saving.' });
-          onChange(after, rotation);
+          const { region: after, rotation: appliedAngle } = refine('snap', choices[side], rotation);
+          setUndo({ before: region, angle: rotation, after, appliedAngle, message: 'Aligned to the selected side of the fold. Review before saving.' });
+          onChange(after, appliedAngle);
         }}>Use panel {side} of fold</Button>
       ))}
     </div>}

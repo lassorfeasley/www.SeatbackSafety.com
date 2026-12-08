@@ -5,7 +5,7 @@ import languageUrl from '@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.g
 import { confidentReading, readingLineScore, visualOrientation, type Reading, type ScanOrientation } from './scanOrientation';
 import { supabase } from './supabase';
 import { scanCrease } from './panelEdges';
-import { scanPaperTilt } from './scanAlignment';
+import { scanPaperTilt, scanPaperCorners } from './scanAlignment';
 
 function preview(source: HTMLImageElement | HTMLCanvasElement, rotation: number, limit: number) {
   const angle = rotation * Math.PI / 180, c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
@@ -64,6 +64,13 @@ async function recognizeDirection(source: HTMLCanvasElement, signal: AbortSignal
   }
 }
 
+// The paper outline fixes the axis. Use the original scan at the OCR scale so
+// small captions and numbered illustrations survive the rotation comparison.
+export function readAlongPaperAxis(image: HTMLImageElement, tilt: number, quarter: number, signal: AbortSignal) {
+  const axis = Math.abs(Math.round(quarter / 90) % 2) * 90;
+  return recognizeDirection(preview(image, -tilt, 1600), signal, axis);
+}
+
 export async function analyzeScan(image: HTMLImageElement, signal: AbortSignal) {
   signal.throwIfAborted();
   const key = image.currentSrc || image.src;
@@ -74,10 +81,11 @@ export async function analyzeScan(image: HTMLImageElement, signal: AbortSignal) 
   const level = edgeTilt ? preview(image, -edgeTilt, 1100) : small;
   const crease = scanCrease(level.getContext('2d')!.getImageData(0, 0, level.width, level.height));
   const creaseQuarter = crease?.quarter ?? null;
-  const tilt = crease ? (edgeTilt ?? 0) + crease.tilt : edgeTilt;
+  const tilt = edgeTilt ?? crease?.tilt ?? null;
   const source = preview(image, -(tilt ?? 0), 1600);
   let upright = await recognizeDirection(source, signal, creaseQuarter).catch(() => null);
   signal.throwIfAborted();
+  const directionSource = upright === null ? 'vision' : 'text';
   if (upright === null) {
     // The layout service reads diagrams and scripts outside our local OCR language.
     const jpeg = source.toDataURL('image/jpeg', .82).split(',')[1];
@@ -88,7 +96,10 @@ export async function analyzeScan(image: HTMLImageElement, signal: AbortSignal) 
       if (proposal !== null && (creaseQuarter === null || proposal % 180 === creaseQuarter)) upright = proposal;
     }
   }
-  const result = { upright, tilt, creaseQuarter };
+  const corners = scanPaperCorners(image);
+  const length = (a: number[], b: number[]) => Math.hypot((b[0]-a[0])*image.width, (b[1]-a[1])*image.height);
+  const paperAspect = corners ? length(corners[0], corners[1]) / length(corners[0], corners[3]) : undefined;
+  const result: ScanOrientation = { upright, tilt, creaseQuarter, directionSource, paperAspect };
   if (key && !key.startsWith('data:') && upright !== null) {
     if (recentResults.size >= 24) recentResults.delete(recentResults.keys().next().value!);
     recentResults.set(key, result);

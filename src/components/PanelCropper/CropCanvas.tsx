@@ -441,6 +441,7 @@ export const CropCanvas: React.FC<CropCanvasProps> = ({
         let ry = coords.y;
 
         if (rotatedBounds) {
+          if (lockedWidth! > Math.round(rotatedBounds.width) || lockedHeight! > Math.round(rotatedBounds.height)) return;
           rx = Math.max(0, Math.min(rotatedBounds.width - lockedWidth!, rx));
           ry = Math.max(0, Math.min(rotatedBounds.height - lockedHeight!, ry));
         }

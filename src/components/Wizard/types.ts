@@ -74,7 +74,8 @@ export const EMPTY_METADATA: CardMetadata = {
 
 // A scan image in the shared library (not assigned to any panel)
 export interface LibraryImage {
-  orientedPreview?: number;
+  orientationExample?: import('@/lib/cropFeedback').CropExample;
+  rotationSource?: 'automatic' | 'edited';
   id: string;
   imageFile: File | null;
   imageUrl: string;
@@ -92,6 +93,12 @@ export interface PanelSlot {
   cropRegion: CropRegion | null; // the single crop region
   thumbnailUrl: string | null; // generated thumbnail data URL
   rotation: number; // per-slot rotation in degrees (independent of LibraryImage.rotation)
+  // Unplaced detection retained only as a starting point for a size-locked crop.
+  sizeCandidate?: CropRegion;
+  foldoutLayout?: string;
+  orientationPeer?: string;
+  inferredOrientation?: boolean;
+  cropExample?: import('@/lib/cropFeedback').CropExample;
   placementReview?: import('@/lib/placementVerdict').PlacementReview;
   suggestion?: 'draft' | 'uncertain';
   dirty?: boolean; // true when crop was modified since last save
@@ -178,6 +185,7 @@ export interface CropStepProps {
   onSwap?: (from: PanelSlot, to: PanelSlot) => void;
   continueLabel?: string;
   requireAll?: boolean;
+  checkingLayout?: boolean;
 }
 
 export interface FoldStepProps {

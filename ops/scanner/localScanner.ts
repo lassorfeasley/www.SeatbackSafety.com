@@ -83,7 +83,7 @@ export function scannerHandler(
       await writeFile(path.join(directory, 'associated-faces.json'), JSON.stringify([...new Set(associated)]));
       const id = req.headers['x-scan-batch'];
       if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) batch = { id, directory };
-      await start(directory, String(Number.isInteger(count) && count >= 1 && count <= 128 ? count : 1),
+      await start(directory, String(Number.isInteger(count) && count >= 0 && count <= 128 ? count : 1),
         req.headers['x-booklet'] === '1' ? '1' : '0', controller.signal);
       await sendScanFiles(directory, res);
     } catch (err) {

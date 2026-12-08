@@ -23,6 +23,9 @@ export function readingLineScore(words: { text: string; confidence: number }[]) 
 }
 
 export interface ScanOrientation {
+  directionSource?: 'text' | 'vision';
+  paperAspect?: number;
+  dimensions?: { width: number; height: number };
   upright: number | null;
   tilt: number | null;
   creaseQuarter: number | null;

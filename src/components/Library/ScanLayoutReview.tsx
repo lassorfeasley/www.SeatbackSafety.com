@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { SafetyCardWizard } from '@/components/Wizard';
+import { enforcePanelSizes } from '@/lib/pairedCropSize';
 import { assignedFaceScans } from '@/lib/scanFaces';
 import { proposeAssignedPanels, proposePanels, type PanelDraft } from '@/lib/autoPanels';
 import type { ScanInfo } from '@/lib/safetyCardService';
@@ -61,7 +62,7 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBoo
           proposal = await proposePanels(images, request.signal, setProgress);
         }
         if (!request.signal.aborted) {
-          setDraft(proposal);
+          setDraft({ ...proposal, slots: enforcePanelSizes(proposal.slots) });
           if (autoStart) setReviewing(true);
         }
       } catch (err) {
@@ -76,7 +77,7 @@ export function ScanLayoutReview({ cardId, scans, savedPanels, panelCount, isBoo
   return (
     <section className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-6 py-2" aria-label="Automatic scan layout">
       <p role="status" className="text-sm">
-        {progress || error || (draft ? `${draft.slots.length} panel faces ready for review` : 'Automatic scan layout')}
+        {progress || error || (draft ? `${draft.slots.filter(s => s.cropRegion).length} panel faces ready for review` : 'Automatic scan layout')}
       </p>
       {progress ? <Button size="sm" variant="outline" onClick={() => { setCancelled(true); setProgress(''); }}>Cancel analysis</Button>
         : draft ? <div className="flex gap-2">

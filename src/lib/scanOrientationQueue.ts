@@ -1,3 +1,4 @@
+import { analyzeScan } from './autoStraighten';
 import type { ScanOrientation as Result } from './scanOrientation';
 const inFlight = new Map<string, Promise<Result>>();
 const results = new Map<string, Result>();
@@ -12,13 +13,14 @@ export function fileOrientationId(file: File) {
   return id;
 }
 
-export function identifyCapturedFile(file: File, id: string) { fileIds.set(file, id); }
+// v2 could contain OCR from a native display thumbnail under the original scan ID.
+const cachePrefix = 'scan-orientation-v3-';
 
 export function cachedOrientation(id: string): Result | undefined {
   if (results.has(id)) return results.get(id);
   try {
-    const saved = JSON.parse(sessionStorage.getItem('scan-orientation-v2-' + id) || 'null');
-    if (saved && [null,0,90].includes(saved.creaseQuarter) &&
+    const saved = JSON.parse(sessionStorage.getItem(cachePrefix + id) || 'null');
+    if (saved?.dimensions?.width > 0 && saved?.dimensions?.height > 0 && [null,0,90].includes(saved.creaseQuarter) &&
         ([0,90,180,270].includes(saved.upright) || (saved.upright === null && saved.creaseQuarter !== null)) &&
         (saved.tilt === null || Number.isFinite(saved.tilt))) return saved;
   } catch { /* Session storage is optional. */ }
@@ -28,7 +30,7 @@ function remember(id: string, result: Result) {
   if (results.size >= 256) results.delete(results.keys().next().value!);
   results.set(id, result);
   if (result.upright !== null || result.creaseQuarter !== null) {
-    try { sessionStorage.setItem('scan-orientation-v2-' + id, JSON.stringify(result)); } catch { /* Optional cache. */ }
+    try { sessionStorage.setItem(cachePrefix + id, JSON.stringify(result)); } catch { /* Optional cache. */ }
   }
 }
 
@@ -43,8 +45,8 @@ export function startUploadOrientation(scanId: string, file: File) {
 }
 
 // Serialize OCR workers across a batch. Selecting a scan joins the same job,
-// even when its native preview, upload blob and signed archive URL differ.
-export function checkOrientation(id: string, source: string | Blob | HTMLImageElement, retry = false) {
+// whether the original is supplied as an uploaded file or a signed archive URL.
+export function checkOrientation(id: string, source: string | File | HTMLImageElement, retry = false) {
   const pending = inFlight.get(id);
   if (pending) return pending;
   const cached = cachedOrientation(id);
@@ -58,8 +60,8 @@ export function checkOrientation(id: string, source: string | Blob | HTMLImageEl
         image.src = typeof source === 'string' ? source : (url = URL.createObjectURL(source));
         await image.decode();
       }
-      const { analyzeScan } = await import('./autoStraighten');
-      const result = await analyzeScan(image, new AbortController().signal);
+      const result = { ...await analyzeScan(image, new AbortController().signal),
+        dimensions: { width: image.naturalWidth, height: image.naturalHeight } };
       remember(id, result);
       return result;
     } finally {

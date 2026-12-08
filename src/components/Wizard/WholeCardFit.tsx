@@ -1,3 +1,4 @@
+import type { RefineCrop } from '@/lib/cropFeedback';
 import { useFirstCropSnap } from './useFirstCropSnap';
 import { useState } from 'react';
 import type { CropRegion } from '@/components/PanelCropper/types';
@@ -6,6 +7,7 @@ import { panelGeometry } from '@/lib/panelGeometry';
 import { scanPaperCorners } from '@/lib/scanAlignment';
 
 interface Props {
+  refine: RefineCrop;
   autoSnap: boolean;
   image: HTMLImageElement | null;
   rotation: number;
@@ -15,7 +17,7 @@ interface Props {
   onChange: (region: CropRegion | null, rotation: number) => void;
 }
 
-export function WholeCardFit({ autoSnap, image, rotation, region, width, height, onChange }: Props) {
+export function WholeCardFit({refine,  autoSnap, image, rotation, region, width, height, onChange }: Props) {
   const [message, setMessage] = useState('');
   const [undo, setUndo] = useState<{ before: CropRegion | null; angle: number; after: CropRegion; applied: number }>();
 
@@ -42,9 +44,10 @@ export function WholeCardFit({ autoSnap, image, rotation, region, width, height,
       const after = { ...region, id: region?.id ?? crypto.randomUUID(), width: w, height: h,
         x: Math.max(0, Math.min(maxX, Math.round(fit.x + (fit.width - w) / 2))),
         y: Math.max(0, Math.min(maxY, Math.round(fit.y + (fit.height - h) / 2))) };
-      setUndo({ before: region, angle: rotation, after, applied: fit.rotation });
+      const learned = refine('fit', after, fit.rotation);
+      setUndo({ before: region, angle: rotation, after: learned.region, applied: learned.rotation });
       setMessage('');
-      onChange(after, fit.rotation);
+      onChange(learned.region, learned.rotation);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not read the scan.');
     }

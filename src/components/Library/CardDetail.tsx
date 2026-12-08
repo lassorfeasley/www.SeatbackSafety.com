@@ -1,4 +1,5 @@
-import { associatedScanFaces } from '@/lib/scanFaces';
+import { ScanFaceAssignment } from '@/components/ScanFaceAssignment';
+import { associatedScanFaces, scanNeedsFaces } from '@/lib/scanFaces';
 import { ScanFromDevice } from '@/components/ScanFromDevice';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -507,6 +508,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
   const hasScans = card.scans.length > 0;
   const isUnstructured = card.card_mode === 'unstructured';
   const scanBatch = card.scans.map(s => s.id).sort().join(',');
+  const unassigned = isEditing && !isUnstructured ? card.scans.filter(scan => scanNeedsFaces(scan, panelCount)) : [];
   const currentFormat: 'card' | 'booklet' | 'unstructured' = isUnstructured ? 'unstructured' : card.is_booklet ? 'booklet' : 'card';
   const allCropsComplete = hasPanels && card.panels.length >= panelCount * 2;
   const createdDate = card.created_at
@@ -605,7 +607,10 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
           </div>
         </div>
       </header>
-      {isEditing && !isUnstructured && hasScans && !uploadingScans && (
+      {isEditing && !isUnstructured && hasScans && !uploadingScans && (unassigned.length ? <ScanFaceAssignment
+        key={unassigned[0].id} scans={unassigned} cardId={cardId} panelCount={panelCount} booklet={card.is_booklet}
+        onAssigned={(scanId, filename) => setCard(current => current && { ...current,
+          scans: current.scans.map(scan => scan.id === scanId ? { ...scan, original_filename: filename } : scan) })} /> :
         <ScanLayoutReview key={cardId + scanBatch} cardId={cardId} scans={card.scans} savedPanels={card.panels}
           panelCount={panelCount} isBooklet={card.is_booklet} autoStart={uploadedBatch === scanBatch}
           onSaved={() => { setUploadedBatch(''); void refreshCard(); }} />
@@ -648,7 +653,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
                             </>
                           )}
                         </div>
-                        <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
+                        <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={isUnstructured ? 0 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
                         <input
                           ref={scanFileInputRef}
                           type="file"
@@ -845,7 +850,7 @@ export const CardDetail: React.FC<CardDetailProps> = ({ cardId, onBack, onEditCr
                         </>
                       )}
                     </div>
-                    <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={isUnstructured ? 1 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
+                    <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={isUnstructured ? 0 : panelCount} booklet={card.is_booklet} key={cardId} onScans={handleScanUpload} disabled={uploadingScans} />
                     <input
                       ref={scanFileInputRef}
                       type="file"

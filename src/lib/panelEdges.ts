@@ -1,6 +1,9 @@
+type Pixels = Pick<ImageData, 'width' | 'height' | 'data'>;
+
 // Score a boundary by how consistently it crosses the panel. Limit the
 // contribution of each sample so a few dark letters cannot dominate a fold.
-function lineScore(pixels: ImageData, horizontal: boolean, start: number, end: number, position: number) {
+
+function lineScore(pixels: Pixels, horizontal: boolean, start: number, end: number, position: number) {
   const { width, height, data } = pixels;
   const pos = Math.round(position);
   if (pos < 2 || pos >= (horizontal ? height : width) - 2) return 0;
@@ -19,7 +22,7 @@ function lineScore(pixels: ImageData, horizontal: boolean, start: number, end: n
 
 // A shallow paper crease produces a ridge or shadow with similar paper on both
 // sides. Measure it across the panel, allowing a small lean in the scanned fold.
-function creaseNear(pixels: ImageData, horizontal: boolean, top: number, bottom: number, hint: number, radius: number, wholeScan = false) {
+function creaseNear(pixels: Pixels, horizontal: boolean, top: number, bottom: number, hint: number, radius: number, wholeScan = false) {
   const {width, height, data} = pixels;
   const across = horizontal ? height : width, along = horizontal ? width : height;
   const stride = horizontal ? width : 1;
@@ -82,7 +85,7 @@ function creaseNear(pixels: ImageData, horizontal: boolean, top: number, bottom:
 
 // Compare interior ridges on both axes after paper-edge deskew. A crease
 // must cross most of the sheet and clearly outweigh perpendicular evidence.
-export function scanCrease(pixels: ImageData) {
+export function scanCrease(pixels: Pixels) {
   function candidate(horizontal: boolean) {
     const across = horizontal ? pixels.height : pixels.width;
     const along = (horizontal ? pixels.width : pixels.height) - 1;
@@ -100,18 +103,137 @@ export function scanCrease(pixels: ImageData) {
 
 // Return shared boundaries on a level spread. Where there is no ridge,
 // keep the estimated division for manual review instead of snapping to ink.
-export function spreadBoundaries(pixels: ImageData, count: number) {
-  const span = pixels.width / count;
+export function spreadBoundaries(pixels: Pixels, count: number,
+  hints = Array.from({ length: count + 1 }, (_, i) => i / count), requireCreases = false) {
   const edges = [0];
   for (let index = 1; index < count; index++) {
-    const hint = index * span;
+    const hint = hints[index] * pixels.width;
+    const span = pixels.width * Math.min(hints[index] - hints[index - 1], hints[index + 1] - hints[index]);
     const crease = creaseNear(pixels, false, 0, pixels.height - 1, hint, span * .35);
+    if (!crease && requireCreases) return [];
     edges.push((crease?.value ?? hint) / pixels.width);
   }
   return [...edges, 1];
 }
 
-export function fitPanelAxis(pixels: ImageData, horizontal: boolean, start: number, end: number,
+// A tucked panel can expose a clean paper edge over a different printed face.
+// A solid color step has the same direction along most of its height and lasts
+// past both flanks. A thin printed gutter returns to the original color.
+function materialEdge(pixels: Pixels, hint: number, radius: number) {
+  const { width, height, data } = pixels;
+  const flank = Math.max(2, Math.round(width / 240)), rows = 48;
+  const start = Math.max(flank * 3, Math.ceil(hint - radius));
+  const end = Math.min(width - 1 - flank * 3, Math.floor(hint + radius));
+  const length = end - start + 1;
+  if (length < 1) return null;
+  const contrasts = new Float32Array(rows * length);
+  for (let r = 0; r < rows; r++) {
+    const y = Math.round((height - 1) * (.02 + .96 * r / (rows - 1)));
+    for (let x = start; x <= end; x++) {
+      const offset = (y * width + x) * 4;
+      let difference = 0, variation = 0, centerGradient = 0;
+      for (let c = 0; c < 3; c++) {
+        const a = data[offset - flank * 4 + c], b = data[offset + flank * 4 + c];
+        const outerA = data[offset - flank * 12 + c], outerB = data[offset + flank * 12 + c];
+        difference += (b - a) / 3;
+        centerGradient += (data[offset + 4 + c] - data[offset - 4 + c]) / 3;
+        variation += (Math.abs(a - outerA) + Math.abs(b - outerB)) / 3;
+      }
+      if (Math.abs(difference) >= 12 && variation <= Math.abs(difference) * .7) {
+        // Across a hard step several columns have identical flank contrast.
+        // Weight its central gradient so the cut lands on the transition.
+        const center = Math.max(0, Math.min(1, centerGradient / difference));
+        contrasts[r * length + x - start] = Math.sign(difference) * Math.min(65, Math.abs(difference)) * (1 + center);
+      }
+    }
+  }
+  let bestScore = 0, best: number | null = null;
+  // The crease can lean relative to the outside edges after paper deskew.
+  const leanRange = Math.ceil(height * .012);
+  for (let x = 0; x < length; x++) {
+    for (let lean = -leanRange; lean <= leanRange; lean++) {
+      let direction = 0, score = 0;
+      for (let r = 0; r < rows; r++) {
+        const column = x + Math.round((2 * r / (rows - 1) - 1) * lean);
+        if (column < 0 || column >= length) continue;
+        const contrast = contrasts[r * length + column];
+        direction += Math.sign(contrast);
+        score += contrast;
+      }
+      if (Math.abs(direction) < rows * .70) continue;
+      score = Math.abs(score) * (1 - .2 * Math.abs(start + x - hint) / radius);
+      if (score > bestScore) { bestScore = score; best = start + x; }
+    }
+  }
+  return best;
+}
+
+// At scan resolution, individual halftone dots can be stronger than the
+// crease shadow. Average adjacent pixels before comparing the two flanks.
+function halfSize(pixels: Pixels) {
+  const width = Math.floor(pixels.width / 2), height = Math.floor(pixels.height / 2);
+  const data = new Uint8ClampedArray(width * height * 4);
+  const stride = pixels.width * 4;
+  for (let y = 0; y < height; y++) {
+    let input = y * 2 * stride, output = y * width * 4;
+    for (let x = 0; x < width; x++, input += 8, output += 4) {
+      for (let channel = 0; channel < 3; channel++) {
+        const i = input + channel;
+        data[output + channel] = (pixels.data[i] + pixels.data[i + 4] +
+          pixels.data[i + stride] + pixels.data[i + stride + 4]) / 4;
+      }
+    }
+  }
+  return { width, height, data };
+}
+
+// Coordinates and widths are in the same upright paper buffer. A clipped end
+// may contain part of an unassigned neighboring face. Anchor the requested run
+// at the observed outer edge, and keep those extra pixels outside its crops.
+export function spreadFaceBoundaries(pixels: Pixels, expectedWidths: number[], clipped: 'left' | 'right' | null): number[] {
+  if (Math.max(pixels.width, pixels.height) > 1000 && Math.min(pixels.width, pixels.height) >= 128) {
+    const filtered = halfSize(pixels);
+    return spreadFaceBoundaries(filtered, expectedWidths.map(w => w * filtered.width / pixels.width), clipped);
+  }
+  const { width, height } = pixels;
+  if (!expectedWidths.length || !width || !height || expectedWidths.some(w => !Number.isFinite(w) || w <= 0)) return [];
+  const total = expectedWidths.reduce((sum, w) => sum + w, 0);
+  const cuts = [0];
+  for (const w of expectedWidths) cuts.push(cuts[cuts.length - 1] + w);
+  // A complete sheet may have unequal widths and only historical hints.
+  if (!clipped) {
+    const hints = cuts.map(x => x / total);
+    const edges = spreadBoundaries(pixels, expectedWidths.length, hints);
+    for (let i = 1; i < edges.length - 1; i++) {
+      if (Math.abs(edges[i] - hints[i]) * width >= 1) continue;
+      const pitch = Math.min(expectedWidths[i-1], expectedWidths[i]) * width / total;
+      const material = materialEdge(pixels, hints[i] * width, Math.max(4, pitch * .08));
+      if (material !== null) edges[i] = material / width;
+    }
+    return edges;
+  }
+  if (total > width + .5) return [];
+
+  const offset = clipped === 'left' ? width - total : 0;
+  const edges = cuts.map((cut, i) => {
+    if (i === 0 && clipped === 'right') return 0;
+    if (i === expectedWidths.length && clipped === 'left') return 1;
+    const before = expectedWidths[Math.max(0, i - 1)];
+    const after = expectedWidths[Math.min(i, expectedWidths.length - 1)];
+    const pitch = Math.min(before, after);
+    const hint = cut + offset;
+    // Widths measured on the opposite face generally predict the fold more
+    // accurately than a nearby high-contrast printed gutter.
+    const fold = creaseNear(pixels, false, 0, height - 1, hint, Math.max(3, pitch * .035));
+    // A tucked flap can be narrower than the first width estimate. Its
+    // exposed material edge identifies where that face actually starts.
+    const paper = expectedWidths.length === 1 ? materialEdge(pixels, hint, Math.max(4, pitch * .10)) : null;
+    return Math.max(0, Math.min(width, paper ?? fold?.value ?? hint)) / width;
+  });
+  return edges.every((v, i) => !i || v > edges[i - 1]) ? edges : [];
+}
+
+export function fitPanelAxis(pixels: Pixels, horizontal: boolean, start: number, end: number,
   low: number, high: number, lockedSpan: number | null, radius: number) {
   const limit = horizontal ? pixels.height : pixels.width;
   function search(hint: number, span: number | null) {
@@ -144,7 +266,7 @@ export function fitPanelAxis(pixels: ImageData, horizontal: boolean, start: numb
 
 // A strong vertical boundary near the middle of a locked crop can be
 // either panel's fold. Only offer both sides when both widths fit the scan.
-export function findStraddledFold(pixels: ImageData, top: number, bottom: number,
+export function findStraddledFold(pixels: Pixels, top: number, bottom: number,
   left: number, right: number, span: number) {
   const middle = (left + right) / 2;
   const start = Math.max(Math.ceil(span), Math.ceil(middle - span * .09));

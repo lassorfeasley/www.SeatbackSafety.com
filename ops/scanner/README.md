@@ -7,7 +7,7 @@ npm ci
 npm run scanner:install
 ```
 
-Open the card in the Seatback Safety admin, choose **Scan from device**, and allow Safari to open the helper window. Preview, scan, select face labels, and approve pages as usual. **Add scans to card** returns the approved batch to the original browser tab. Keep that tab and the helper window open through the transfer.
+Open the card in the Seatback Safety admin, choose **Scan from device**, and allow Safari to open the helper window. **Preview** is optional and can be used before choosing any panels. For cards with panels, select every front or back face on the glass to enable **Scan side**. After scanning, review the image and choose **Approve side**. After approval, choose **Scan another side** to repeat the workflow or **Add scans to card** to finish. Adding the scans returns the approved batch to the original browser tab. Keep that tab and the helper window open through the transfer.
 
 The helper starts at login and listens on this Mac at `127.0.0.1:49327`. The hosted tab handles the upload with your existing admin session. Originals are saved in `~/Pictures/Seatback Scans`.
 

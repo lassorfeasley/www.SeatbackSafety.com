@@ -1,3 +1,4 @@
+import { panelSizeError } from './pairedCropSize';
 import { startUploadOrientation } from './scanOrientationQueue';
 import { supabase } from './supabase';
 import { extractCropWithRotation } from '@/components/PanelCropper/utils';
@@ -27,6 +28,7 @@ export interface CardSummary {
 }
 
 export interface ScanInfo {
+  hasSavedCrop?: boolean;
   id: string;
   side: string | null;
   dpi: number;
@@ -215,6 +217,8 @@ export async function saveCardToLibrary(
   state: WizardState,
   onProgress?: ProgressCallback
 ): Promise<SaveResult> {
+  const error = panelSizeError(state.slots);
+  if (error) return { cardId: '', success: false, error };
   const report = (stage: string, current: number, total: number) =>
     onProgress?.({ stage, current, total });
 
@@ -870,7 +874,7 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
       .single(),
     supabase
       .from('card_scans')
-      .select('id, side, dpi, width_px, height_px, original_filename, mime_type, file_size_bytes, file_path, sort_order')
+      .select('id, side, dpi, width_px, height_px, original_filename, mime_type, file_size_bytes, file_path, sort_order, panel_crops ( scan_id )')
       .eq('card_id', cardId)
       .order('sort_order', { ascending: true }),
     supabase
@@ -895,7 +899,7 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
   ]);
 
   const { data: card, error } = cardResult;
-  if (error || !card) return null;
+  if (error || !card || scansResult.error) return null;
 
   const rawScans = (scansResult.data ?? []) as Array<Record<string, unknown>>;
   const scanUrls = await Promise.all(
@@ -914,6 +918,7 @@ export async function fetchCardDetail(cardId: string): Promise<CardDetailData | 
     dpi: s.dpi as number,
     width_px: s.width_px as number,
     height_px: s.height_px as number,
+    hasSavedCrop: Array.isArray(s.panel_crops) && s.panel_crops.length > 0,
     original_filename: s.original_filename as string | null,
     mime_type: s.mime_type as string | null,
     file_size_bytes: s.file_size_bytes as number | null,
@@ -1479,6 +1484,8 @@ export async function fetchCardForCropEditing(cardId: string): Promise<CropEditD
 export async function saveReviewedPanels(
   cardId: string, state: WizardState, baseline: CropEditData, onProgress: ProgressCallback
 ): Promise<{ success: boolean; error?: string }> {
+  const error = panelSizeError(state.slots);
+  if (error) return { success: false, error };
   const bucket = supabase.storage.from('derivatives');
   const staged: string[] = [];
   let commitSent = false;
@@ -1540,6 +1547,8 @@ export async function updateCardPanels(
   sideIds: Record<string, string>,
   onProgress?: ProgressCallback
 ): Promise<{ success: boolean; error?: string }> {
+  const error = panelSizeError(state.slots);
+  if (error) return { success: false, error };
   const report = (stage: string, current: number, total: number) =>
     onProgress?.({ stage, current, total });
 

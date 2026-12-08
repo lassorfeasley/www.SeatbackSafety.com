@@ -1,4 +1,8 @@
-import { associatedScanFaces } from '@/lib/scanFaces';
+import { suggestScanRotation } from '@/lib/cropFeedback';
+import { ScanFaceAssignment } from '@/components/ScanFaceAssignment';
+import { associatedScanFaces, scanNeedsFaces } from '@/lib/scanFaces';
+import { orientationQuarter } from '@/lib/scanOrientation';
+import { checkOrientation } from '@/lib/scanOrientationQueue';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BookOpen, FoldVertical, Image as Images, Loader2, X } from 'lucide-react';
@@ -23,6 +27,20 @@ const formats = [
 type Format = typeof formats[number]['value'];
 type Analysis = Awaited<ReturnType<typeof analyzeIntakeFaces>>;
 
+function GalleryScanPreview({ id, url, label }: { id: string; url: string; label: string }) {
+  const [angle, setAngle] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void checkOrientation(id, url).then(result => {
+      if (!active) return;
+      const raw = orientationQuarter(result, 0) - (result.tilt ?? 0);
+      setAngle(result.dimensions ? suggestScanRotation(id, result.dimensions, raw).rotation : raw);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [id, url]);
+  return <img src={url} alt={label} className="h-32 w-32 object-contain" style={{ transform: `rotate(${angle}deg)` }} />;
+}
+
 export function CardIntake() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -43,13 +61,15 @@ export function CardIntake() {
   const [analyzing, setAnalyzing] = useState(false);
   const step = card?.wizard_step || 1;
   const gallery = card?.card_mode === 'unstructured';
+  const panelCount = card?.panel_count ?? 1;
+  const unassigned = !gallery && card ? card.scans.filter(scan => scanNeedsFaces(scan, panelCount)) : [];
   const full = step === 2 || step === 3;
   const faces = useMemo(() => card ? intakeFaces(card) : [], [card]);
   const fingerprint = JSON.stringify(faces.map(f => [f.id, f.url?.split('?')[0]]));
   const analysisKey = `intake-ai-${id}`;
   const latestFaces = useRef(faces);
   latestFaces.current = faces;
-  const shouldAnalyze = !!card && step >= 3 && faces.length > 0 &&
+  const shouldAnalyze = !!card && !unassigned.length && step >= 3 && faces.length > 0 &&
     (gallery || faces.length === 2 * (card.panel_count || 0));
   const cover = useMemo(() => {
     const panel = card?.panels.find(p => p.id === analysis?.coverId);
@@ -161,13 +181,13 @@ export function CardIntake() {
     <header className="flex items-center gap-4 border-b px-5 py-3">
       <div className="flex-1"><p className="text-xs text-muted-foreground">Add card · Step {step} of 8</p>
         <h1 id="intake-title" className="text-xl font-semibold">{heading}</h1></div>
-      {step > 1 && !full && <Button variant="ghost" disabled={busy} onClick={back}>Back</Button>}
+      {step > 1 && (!full || unassigned.length > 0) && <Button variant="ghost" disabled={busy} onClick={back}>Back</Button>}
       <Button variant="ghost" disabled={busy || editorBusy} aria-label={id ? 'Close and resume draft later' : 'Close'} onClick={() => navigate('/admin')}>
         <X size={18} /></Button>
     </header>
     {error && <p role="alert" className="border-b px-5 py-3 text-sm text-destructive">{error}
       {id && !card && <button className="ml-3 underline" onClick={() => run(load)}>Retry</button>}</p>}
-    {(step === 3 || step === 6) && <div role="status" className="px-5 pt-2 text-sm text-muted-foreground">
+    {!unassigned.length && (step === 3 || step === 6) && <div role="status" className="px-5 pt-2 text-sm text-muted-foreground">
       {analyzing ? 'Analyzing card faces…' : analysisError ? <>{analysisError} <button className="underline" onClick={() => setAttempt(a => a + 1)}>Retry AI analysis</button></> :
         step === 3 && analysis ? (cover ? 'Review the suggested cover and folding order.' : 'Choose the cover and review the folding order.') :
         step === 6 && analysis ? <span>Review the fields filled from the card faces. <button className="underline" onClick={() => {
@@ -192,17 +212,22 @@ export function CardIntake() {
           </div>
         </div>}
         <Button size="lg" className="h-12 text-base">Open crop workspace</Button>
-      </form> : card && id && <>
+      </form> : card && id && unassigned.length ? <ScanFaceAssignment key={unassigned[0].id} scans={unassigned}
+        cardId={id} panelCount={panelCount} booklet={card.is_booklet} onAssigned={(scanId, filename) => {
+          const rename = (s: ScanInfo) => s.id === scanId ? { ...s, original_filename: filename } : s;
+          setCard(current => current && { ...current, scans: current.scans.map(rename) });
+          setImportedScans(current => current.map(rename));
+        }} /> : card && id && <>
         {step === 2 && <>
           <div className="flex flex-wrap items-center gap-3 border-b bg-muted/30 px-4 py-2">
             <input hidden ref={upload} type="file" accept="image/*" multiple onChange={e => {
               if (e.target.files?.length) { const files = e.target.files; run(() => add(files)); } e.target.value = '';
             }} />
-            <Button size="sm" variant="outline" onClick={() => upload.current?.click()}>Upload scans</Button>
-            <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={gallery ? 1 : card.panel_count ?? 1} booklet={card.is_booklet} onScans={files => run(() => add(files))} disabled={busy} />
+            <Button size="sm" variant="outline" disabled={busy || editorBusy} onClick={() => upload.current?.click()}>Upload scans</Button>
+            <ScanFromDevice associatedFaces={associatedScanFaces(card.scans.map(s => s.original_filename), card.panels)} panelCount={gallery ? 0 : panelCount} booklet={card.is_booklet} onScans={files => run(() => add(files))} disabled={busy || editorBusy} />
             <span className="text-sm">{card.scans.length} {card.scans.length === 1 ? 'scan' : 'scans'}</span>
           </div>
-          {gallery ? <div className="space-y-4 p-5"><div className="flex flex-wrap gap-2">{faces.map(f => f.url && <img key={f.id} src={f.url} alt={f.label} className="h-32 object-contain" />)}</div>
+          {gallery ? <div className="space-y-4 p-5"><div className="flex flex-wrap gap-2">{faces.map(f => f.url && <GalleryScanPreview key={f.id} id={f.id} url={f.url} label={f.label} />)}</div>
             <Button variant="outline" onClick={back}>Back</Button> <Button disabled={!faces.length} onClick={() => go(4)}>Continue to OG image</Button></div>
             : <div className="min-h-0 flex-1"><SafetyCardWizard key={id+'-crop'} intake onBusyChange={setEditorBusy} editCardId={id} initialStep={3} importedScans={importedScans}
               onBackToLibrary={back} onSaveComplete={() => go(3)} /></div>}

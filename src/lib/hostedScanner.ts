@@ -2,8 +2,7 @@ const companionOrigin = 'http://127.0.0.1:49327';
 
 export const hostedScannerAvailable = ['https://www.seatbacksafety.com', 'https://seatbacksafety.com'].includes(location.origin);
 
-export function hostedScan(batch: string, count: number, booklet: boolean, associatedFaces: number[], signal: AbortSignal,
-  onPreview: (index: number, image: Blob) => void): Promise<File[]> {
+export function hostedScan(batch: string, count: number, booklet: boolean, associatedFaces: number[], signal: AbortSignal): Promise<File[]> {
   const fragment = new URLSearchParams({ batch, origin: location.origin });
   const popup = window.open(companionOrigin + '/scan#' + fragment, '_blank', 'popup,width=520,height=220');
   if (!popup) return Promise.reject(new Error('Allow pop-up windows for Seatback Safety and try again.'));
@@ -32,10 +31,9 @@ export function hostedScan(batch: string, count: number, booklet: boolean, assoc
     }
     channel.port1.onmessage = event => {
       const data = event.data;
-      if (data?.type === 'preview') {
-        if (Number.isInteger(data.index) && data.index >= 0 && data.blob instanceof Blob) onPreview(data.index, data.blob);
-        return;
-      }
+      // Older companions stream display thumbnails while the batch is open.
+      // Orientation starts on the approved originals when the batch completes.
+      if (data?.type === 'preview') return;
       cleanup();
       if (data?.type === 'complete' && Array.isArray(data.files) && data.files.length &&
           data.files.every((f: unknown) => f instanceof File && ['image/jpeg','image/png'].includes(f.type))) resolve(data.files);

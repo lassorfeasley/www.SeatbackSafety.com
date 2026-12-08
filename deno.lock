@@ -15,6 +15,7 @@
         "npm:@heroicons/react@^2.2.0",
         "npm:@radix-ui/react-popover@^1.1.15",
         "npm:@supabase/supabase-js@^2.96.0",
+        "npm:@tesseract.js-data/eng@1",
         "npm:@types/file-saver@^2.0.7",
         "npm:@types/node@^20.10.6",
         "npm:@types/react-dom@^18.2.17",
@@ -42,6 +43,7 @@
         "npm:tailwind-merge@^2.2.0",
         "npm:tailwindcss-animate@^1.0.7",
         "npm:tailwindcss@^3.4.0",
+        "npm:tesseract.js@7",
         "npm:typescript@^5.2.2",
         "npm:vite@^5.0.8"
       ]

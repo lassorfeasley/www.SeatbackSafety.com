@@ -1,9 +1,12 @@
+import { suggestScanRotation } from '@/lib/cropFeedback';
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { orientationQuarter } from '@/lib/scanOrientation';
 import { checkOrientation, fileOrientationId } from '@/lib/scanOrientationQueue';
 import { assignedFaceScans, associatedScanFaces, facesInScanName, placeTaggedScans, taggedScanForFace } from '@/lib/scanFaces';
 import { readDraft, writeDraft } from '@/lib/intakeDraft';
-import type { PanelDraft } from '@/lib/autoPanels';
+import { reconcilePanelSizes, type PanelDraft } from '@/lib/autoPanels';
+import { foldoutLayoutKey, foldoutSources } from '@/lib/foldoutCrop';
+import { enforcePanelSizes } from '@/lib/pairedCropSize';
 import { StepIndicator } from './StepIndicator';
 import { CardInfoStep } from './CardInfoStep';
 import { ImageLibraryStep } from './ImageLibraryStep';
@@ -87,7 +90,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
 }) => {
   const isEditMode = !!editCardId;
 
-  const [state, setState] = useState<WizardState>({
+  const [state, commitState] = useState<WizardState>({
     currentStep: initialStep ?? 1,
     metadata: { ...EMPTY_METADATA },
     cardMode: 'structured',
@@ -104,6 +107,15 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
     activeSlot: null,
     selectedImageId: null,
   });
+
+  const setState = useCallback((update: (prev: WizardState) => WizardState) => {
+    commitState(prev => {
+      const next = update(prev);
+      if (next.slots === prev.slots) return next;
+      const slots = enforcePanelSizes(next.slots, prev.slots);
+      return slots === next.slots ? next : { ...next, slots };
+    });
+  }, []);
 
   const [editLoading, setEditLoading] = useState(isEditMode);
   const foldKey = `intake-folds-${editCardId}`;
@@ -122,10 +134,12 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
 
   useEffect(() => {
     if (!editCardId) return;
+    let cancelled = false;
 
     const load = async () => {
       if (initialStep === 4) {
         const card = await fetchCardDetail(editCardId);
+        if (cancelled) return;
         if (!card) { setLoadError('Could not open the fold editor. Reopen the draft to retry.'); setEditLoading(false); return; }
 
         const panelCount = card.panel_count ?? 0;
@@ -154,6 +168,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
         }));
       } else if (initialStep === 3) {
         const editData = await fetchCardForCropEditing(editCardId);
+        if (cancelled) return;
         if (!editData || (panelDraft && (!editData.sideIds.front || !editData.sideIds.back ||
             panelDraft.slots.some(s => !editData.scans.some(scan => scan.id === s.imageId && scan.downloadUrl))))) {
           setLoadError('Could not load the scans for review. Return to the card and try again.');
@@ -183,7 +198,10 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
             const panelData = editData.panels.find((p) => p.panelIndex === i && p.side === side);
             if (panelData) {
               const img = images.find((im) => im.id === panelData.scanId);
-              if (img) img.rotation = panelData.rotationDeg;
+              if (img) {
+                img.rotation = panelData.rotationDeg;
+                img.rotationSource = 'edited';
+              }
               slots.push({
                 panelIndex: i,
                 side,
@@ -202,6 +220,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
 
         if (intake) {
           const draft = await readDraft<{ dirty: PanelSlot[]; baseline: CropEditData['savedSlots'] }>(`intake-crops-${editCardId}`);
+          if (cancelled) return;
           if (draft) {
             for (const [i, slot] of slots.entries()) {
               const key = `${slot.side}:${slot.panelIndex}`;
@@ -247,7 +266,10 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       setEditLoading(false);
     };
 
-    load().catch(() => { setLoadError('Could not load the card for editing.'); setEditLoading(false); });
+    load().catch(() => {
+      if (!cancelled) { setLoadError('Could not load the card for editing.'); setEditLoading(false); }
+    });
+    return () => { cancelled = true; };
   }, [editCardId, initialStep, initialSlot, panelDraft, intake]);
 
   useEffect(() => {
@@ -298,11 +320,16 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
   useEffect(() => {
     let active = true;
     for (const image of state.images) {
-      if (!image.imageUrl || image.orientedPreview !== undefined) continue;
+      if (!image.imageUrl || image.rotationSource) continue;
       void checkOrientation(image.id, image.imageFile ?? image.imageUrl).then(result => {
         if (!active) return;
         const angle = orientationQuarter(result, image.rotation) - (result.tilt ?? 0);
-        setState(prev => ({ ...prev, images: prev.images.map(img => img.id === image.id ? { ...img, orientedPreview: angle } : img) }));
+        const size = result.dimensions ?? image.imageDimensions;
+        const suggestion = size && suggestScanRotation(image.id, size, angle);
+        setState(prev => ({ ...prev, images: prev.images.map(img =>
+          img.id === image.id && !img.rotationSource ? { ...img, imageDimensions: size,
+            rotation: suggestion?.rotation ?? angle, orientationExample: suggestion?.example, rotationSource: 'automatic' } : img
+        ) }));
       }).catch(() => {});
     }
     return () => { active = false; };
@@ -326,7 +353,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
   function swapPanels(from: PanelSlot, to: PanelSlot) {
     setState(prev => ({ ...prev, slots: prev.slots.map(s => {
       const other = s === from ? to : s === to ? from : null;
-      return other ? { ...other, side: s.side, panelIndex: s.panelIndex, dirty: true, placementReview: undefined, suggestion: other.cropRegion ? 'draft' : undefined } : s;
+      return other ? { ...other, side: s.side, panelIndex: s.panelIndex, dirty: true, cropExample: undefined, placementReview: undefined, suggestion: other.cropRegion ? 'draft' : undefined } : s;
     }), cover: prev.cover.side === from.side && prev.cover.spreadIndex === from.panelIndex
       ? { side: to.side, spreadIndex: to.panelIndex }
       : prev.cover.side === to.side && prev.cover.spreadIndex === to.panelIndex
@@ -406,7 +433,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       // Also clear any slots that reference this image
       const updatedSlots = prev.slots.map((slot) =>
         slot.imageId === imageId
-          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
+          ? { ...slot, sizeCandidate: undefined, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
           : slot
       );
 
@@ -422,7 +449,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
     setState((prev) => ({
       ...prev,
       images: prev.images.map((img) =>
-        img.id === imageId ? { ...img, rotation } : img
+        img.id === imageId ? { ...img, rotation, rotationSource: 'edited' } : img
       ),
     }));
   }, []);
@@ -446,7 +473,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
     setState(prev => {
       if ((!intake && isEditMode) || !prev.activeSlot) return { ...prev, selectedImageId: imageId };
       const slots = prev.slots.map(slot => !slot.cropRegion && slot.side === prev.activeSlot?.side &&
-        slot.panelIndex === prev.activeSlot.panelIndex && slot.imageId !== imageId ? { ...slot, imageId } : slot);
+        slot.panelIndex === prev.activeSlot.panelIndex && slot.imageId !== imageId ? { ...slot, sizeCandidate: undefined, imageId } : slot);
       return { ...prev, slots, selectedImageId: imageId };
     });
   }, [intake, isEditMode]);
@@ -472,12 +499,12 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       setState((prev) => {
         const updatedSlots = prev.slots.map((slot) =>
           slot.panelIndex === panelIndex && slot.side === side
-            ? { ...slot, imageId, cropRegion: region, thumbnailUrl, rotation, dirty: true, placementReview: undefined, suggestion: undefined }
+            ? { ...slot, imageId, sizeCandidate: undefined, cropRegion: region, thumbnailUrl, rotation, dirty: true, placementReview: undefined, suggestion: undefined }
             : slot
         );
 
-        const updatedImages = prev.images.map((img) =>
-          img.id === imageId ? { ...img, rotation } : img
+        const updatedImages = prev.images.map<LibraryImage>((img) =>
+          img.id === imageId ? { ...img, rotation, rotationSource: 'edited' } : img
         );
 
         const nextSlot = advanceTo && updatedSlots.find(
@@ -508,17 +535,18 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
   useEffect(() => {
     if (!editCardId || panelDraft || intake) return;
     const dirtySlots = state.slots.filter((s) => s.dirty);
-    if (dirtySlots.length === 0 || savingRef.current) return;
+    if (dirtySlots.length === 0 || savingRef.current || state.slots.some(s => s.sizeCandidate)) return;
 
     savingRef.current = true;
     const snapshot: WizardState = { ...state };
 
     updateCardPanels(editCardId, snapshot, editSideIds)
-      .then(() => {
+      .then(result => {
+        if (!result.success) { setDraftWarning(result.error ?? 'Could not save the crop.'); return; }
         setState((prev) => ({
           ...prev,
           slots: prev.slots.map((s) =>
-            dirtySlots.some((d) => d.panelIndex === s.panelIndex && d.side === s.side)
+            dirtySlots.includes(s)
               ? { ...s, dirty: false }
               : s
           ),
@@ -537,7 +565,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       ...prev,
       slots: prev.slots.map((slot) =>
         slot.panelIndex === panelIndex && slot.side === side
-          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
+          ? { ...slot, sizeCandidate: undefined, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
           : slot
       ),
     }));
@@ -549,7 +577,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
       ...prev,
       slots: prev.slots.map((slot) =>
         slot.panelIndex === panelIndex && slot.side === oppositeSide
-          ? { ...slot, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
+          ? { ...slot, sizeCandidate: undefined, imageId: null, cropRegion: null, thumbnailUrl: null, rotation: 0, dirty: true, placementReview: undefined, suggestion: undefined }
           : slot
       ),
     }));
@@ -774,17 +802,64 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
     state.currentStep === 3 && state.cardMode === 'structured' && state.slots.length === 2 * state.panelCount
     ? assignedFaceScans(state.images, state.slots) : null,
     [editLoading, isEditMode, intake, state.currentStep, state.cardMode, state.images, state.slots, state.panelCount]);
+  const foldout = assignments && foldoutSources(state.images, assignments, state.isBooklet);
+  const layoutKey = foldout && foldoutLayoutKey(foldout, state.slots);
+  const checkingLayout = !!layoutKey && state.slots.some(s => s.suggestion && s.foldoutLayout !== layoutKey);
 
   const acceptCropDrafts = useCallback((proposals: PanelSlot[], originals: PanelSlot[]) => {
     setState(prev => {
+      const layout = proposals[0]?.foldoutLayout;
+      if (layout) {
+        // Restoring a draft can replace slot objects during measurement. Check
+        // the actual assignments and confirmed geometry before applying a batch.
+        if (prev.activeSlot) return prev;
+        const assignments = assignedFaceScans(prev.images, prev.slots);
+        const sources = assignments && foldoutSources(prev.images, assignments, prev.isBooklet);
+        if (!sources || foldoutLayoutKey(sources, prev.slots) !== layout) return prev;
+        const slots = prev.slots.map(slot => {
+          if (!slot.suggestion && (slot.cropRegion || slot.dirty)) return slot;
+          return proposals.find(p => p.panelIndex === slot.panelIndex && p.side === slot.side &&
+            (!slot.imageId || p.imageId === slot.imageId)) ?? slot;
+        });
+        return { ...prev, slots };
+      }
       const slots = prev.slots.map(slot => {
-        if (slot.cropRegion || slot.dirty || !originals.includes(slot)) return slot;
+        if (!originals.includes(slot)) return slot;
+        if (slot.cropRegion || slot.dirty) {
+          const paired = proposals.find(p => p.panelIndex === slot.panelIndex && p.side === slot.side && p.imageId === slot.imageId);
+          if (!slot.suggestion || !paired?.orientationPeer || slot.orientationPeer === paired.orientationPeer) return slot;
+          // Keep the open editor's selection and every hand-confirmed crop.
+          if (prev.activeSlot?.panelIndex === slot.panelIndex && prev.activeSlot.side === slot.side) return slot;
+          if (!paired.inferredOrientation) return { ...slot, orientationPeer: paired.orientationPeer };
+          return paired;
+        }
+        const assigned = slot.imageId ?? taggedScanForFace(prev.images, slot);
         return proposals.find(p => p.side === slot.side && p.panelIndex === slot.panelIndex &&
-          p.imageId === (slot.imageId ?? taggedScanForFace(prev.images, slot))) ?? slot;
+          (!assigned || p.imageId === assigned) && prev.images.some(image => image.id === p.imageId)) ?? slot;
       });
       return { ...prev, slots };
     });
   }, []);
+
+  const [matchingSizes, setMatchingSizes] = useState(false);
+  const activePanelIndex = state.activeSlot?.panelIndex;
+  useEffect(() => {
+    if (editLoading || state.currentStep !== 3 || checkingLayout ||
+        (isEditMode && !intake && !panelDraft) ||
+        !state.slots.some(s => s.panelIndex !== activePanelIndex && s.sizeCandidate && s.suggestion)) {
+      setMatchingSizes(false);
+      return;
+    }
+    setMatchingSizes(true);
+    const controller = new AbortController();
+    void reconcilePanelSizes(state.slots, state.images, activePanelIndex, controller.signal).then(updates => {
+      if (!controller.signal.aborted && updates.size) setState(prev =>
+        prev.slots !== state.slots || prev.activeSlot?.panelIndex !== activePanelIndex ? prev
+        : { ...prev, slots: prev.slots.map(s => updates.get(s) ?? s) });
+    }).catch(() => { /* Unresolved pairs stay visible in review. */ })
+      .finally(() => { if (!controller.signal.aborted) setMatchingSizes(false); });
+    return () => controller.abort();
+  }, [editLoading, state.currentStep, state.slots, state.images, activePanelIndex, intake, panelDraft, isEditMode, checkingLayout]);
 
   // ─── Render ────────────────────────────────────────────────────
 
@@ -804,8 +879,8 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
     <div className={`${intake ? "h-full" : "h-dvh"} flex flex-col bg-background overflow-hidden relative`}>
       {assignments && <AssignedPanelCrops
         key={JSON.stringify([editCardId, state.panelCount, state.isBooklet, assignments])}
-        assignments={assignments} images={state.images} slots={state.slots} panelCount={state.panelCount}
-        isBooklet={state.isBooklet} onCrops={acceptCropDrafts}
+        matchingSizes={matchingSizes} assignments={assignments} images={state.images} slots={state.slots} panelCount={state.panelCount}
+        layoutKey={layoutKey} isBooklet={state.isBooklet} onCrops={acceptCropDrafts}
         onReview={state.activeSlot ? handleCancelCrop : undefined} />}
       {draftWarning && <p role="alert">{draftWarning}</p>}
       {isSaving && (intake || initialSlot || panelDraft) && (
@@ -941,6 +1016,7 @@ export const SafetyCardWizard: React.FC<SafetyCardWizardProps> = ({
             onContinue={isEditMode ? handleSave : () => goToStep(4)}
             onSwap={panelDraft || intake ? swapPanels : undefined}
             requireAll={intake}
+            checkingLayout={checkingLayout}
             continueLabel={intake ? "Continue to folds" : panelDraft ? 'Save reviewed panels' : isEditMode ? (isSaving ? 'Saving...' : 'Save Changes') : undefined}
           />
         )}

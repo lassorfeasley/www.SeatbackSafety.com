@@ -15,7 +15,7 @@ export function scanFaceLabel(faces: number[]) {
 }
 
 export function facesInScanName(name: string) {
-  return /^scan-\d+ \[((?:Front|Back) [\d,;-]+(?:; Back [\d,-]+)?)\]\.(?:jpg|png)$/i.exec(name)?.[1];
+  return / \[((?:Front|Back) [\d,;-]+(?:; Back [\d,-]+)?)\](?:\.[^.]+)?$/i.exec(name)?.[1];
 }
 
 function tagsInScan(name: string) {
@@ -31,6 +31,18 @@ function tagsInScan(name: string) {
     }
   }
   return faces;
+}
+
+export function scanNeedsFaces(scan: { original_filename: string | null; hasSavedCrop?: boolean }, panelCount: number) {
+  return !scan.hasSavedCrop && !tagsInScan(scan.original_filename ?? '').some(face => Math.abs(face) <= panelCount);
+}
+
+export function nameWithFaces(name: string, faces: number[]) {
+  const label = scanFaceLabel(faces);
+  if (!label) throw new Error('Select at least one panel face.');
+  const base = name.replace(/ \[(?:Front|Back) [\d,;-]+(?:; Back [\d,-]+)?\](?=\.[^.]+$|$)/i, '');
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(0, dot) + ' [' + label + ']' + base.slice(dot) : base + ' [' + label + ']';
 }
 
 // Combine saved panel crops with the face tags carried by approved source scans.

@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { associatedScanFaces, facesInScanName, taggedScanForFace } from '../src/lib/scanFaces.ts';
+import { associatedScanFaces, facesInScanName, nameWithFaces, scanNeedsFaces, taggedScanForFace } from '../src/lib/scanFaces.ts';
 import { sendScanFiles } from '../ops/scanner/localScanner.ts';
 
 test('only an accepted scan batch returns files, with page order and bytes intact', async () => {
@@ -70,4 +70,15 @@ test('a later tagged scan fills its slots and preserves manual choices and clear
   assert.deepEqual(placed.map(s => s.imageId), ['scan', 'manual', null]);
   assert.equal(placed[1], slots[1]);
   assert.equal(placed[2], slots[2]);
+});
+
+test('each source needs its own face assignment and saved manual crops count', () => {
+  const name = nameWithFaces('USAir.1985.jpeg', [1, 2, -3]);
+  assert.equal(name, 'USAir.1985 [Front 1-2; Back 3].jpeg');
+  assert.equal(scanNeedsFaces({ original_filename: name }, 3), false);
+  assert.equal(scanNeedsFaces({ original_filename: 'untagged.png' }, 3), true);
+  assert.equal(scanNeedsFaces({ original_filename: null, hasSavedCrop: true }, 3), false);
+  assert.equal(scanNeedsFaces({ original_filename: 'source [Back 8].png' }, 3), true);
+  assert.equal(nameWithFaces('source [Back 8].png', [-1]), 'source [Back 1].png');
+  assert.throws(() => nameWithFaces('source.png', []));
 });

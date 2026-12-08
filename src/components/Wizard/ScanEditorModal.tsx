@@ -1,3 +1,4 @@
+import { rememberCrop } from '@/lib/cropFeedback';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Trash2, Check } from 'lucide-react';
@@ -21,9 +22,16 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
 }) => {
   const [guideMode, setGuideMode] = useState<GuideMode>('crosshair');
 
+  const done = useCallback(() => {
+    if (image.orientationExample && image.imageDimensions) {
+      rememberCrop(image.orientationExample, null, image.rotation, image.imageDimensions);
+    }
+    onClose();
+  }, [image, onClose]);
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') done();
       if (e.key === 'g' || e.key === 'G') {
         setGuideMode((prev) =>
           prev === 'off' ? 'crosshair' : prev === 'crosshair' ? 'grid' : 'off'
@@ -32,7 +40,7 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
     };
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
-  }, [onClose]);
+  }, [done]);
 
   const handleRotate90CW = useCallback(() => {
     onRotationChange(image.id, (image.rotation + 90) % 360);
@@ -93,7 +101,7 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
             <Trash2 className="h-4 w-4" />
             Delete
           </Button>
-          <Button size="sm" onClick={onClose} className="gap-1.5">
+          <Button size="sm" onClick={done} className="gap-1.5">
             <Check className="h-4 w-4" />
             Done
           </Button>
