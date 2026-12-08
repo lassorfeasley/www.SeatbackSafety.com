@@ -43,6 +43,13 @@ test('sitemap paginates through public records and skips unpublished cards', asy
   } });
   for (const section of ['cards', 'airlines', 'manufacturers']) assert.ok(xml.includes('/' + section + '/' + id));
   assert.ok(!xml.includes(draft.id));
+  assert.ok(xml.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
+  const coverPath = '/card-covers/' + id + '.jpg';
+  assert.ok(xml.includes('/cards/' + id + '</loc><image:image><image:loc>https://www.seatbacksafety.com' + coverPath + '</image:loc></image:image></url>'));
+  assert.equal(xml.match(/<image:image>/g)?.length, 1);
+  const { routes } = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'));
+  const route = routes.find(route => route.src && new RegExp(route.src).test(coverPath));
+  assert.ok(coverPath.replace(new RegExp(route.src), route.dest).endsWith('/derivatives/' + id + '/og.jpg'));
   assert.doesNotMatch(xml, /\/admin|\/search|\?q=/);
 });
 

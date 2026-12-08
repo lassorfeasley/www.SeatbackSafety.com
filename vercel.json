@@ -4,6 +4,10 @@
   },
   "routes": [
     { "handle": "filesystem" },
+    {
+      "src": "/card-covers/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.jpg$",
+      "dest": "https://exierjdkoiqcsfqcpbmf.supabase.co/storage/v1/object/public/derivatives/$1/og.jpg"
+    },
     { "src": "/(.*)", "dest": "/api/archive?route=$1" }
   ]
 }

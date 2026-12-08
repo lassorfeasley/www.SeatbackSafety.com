@@ -62,8 +62,17 @@ function escape(value) {
 export async function sitemap(db) {
   const groups = await Promise.all(Object.keys(tables).map(section => listPublicPaths(db, section)));
   const paths = [...browsePages.keys(), ...decades.map(d => '/decades/' + d), ...groups.flat()];
-  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-    + paths.map(path => '  <url><loc>' + escape(origin + path) + '</loc></url>').join('\n') + '\n</urlset>';
+  const entries = paths.map(path => {
+    let image = '';
+    if (path.startsWith('/cards/')) {
+      const id = path.slice('/cards/'.length);
+      image = '<image:image><image:loc>' + escape(origin + '/card-covers/' + id + '.jpg') + '</image:loc></image:image>';
+    }
+    return '  <url><loc>' + escape(origin + path) + '</loc>' + image + '</url>';
+  });
+  return '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n'
+    + entries.join('\n') + '\n</urlset>';
 }
 
 function cardPage(card, image) {
