@@ -113,7 +113,7 @@ export const PublicCardDetail: React.FC = () => {
     if (!card || card.id !== id) return;
     updateMetadata('/cards/' + id, cardMetadata({
       title: card.title, airline: card.airline_name, year: card.published_year,
-      aircraft: card.aircraft_label, image: card.og_url,
+      aircraft: card.aircraft_label, revision: card.revision, image: card.og_url,
     }));
   }, [card, id]);
 

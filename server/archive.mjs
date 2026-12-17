@@ -90,7 +90,7 @@ function cardPage(card, image) {
   const fields = [['Airline', airline], ['Aircraft', label], ['Year', card.published_year], ['Revision', card.revision],
     [languages.length === 1 ? 'Language' : 'Languages', languages.join(', ')], ['Notes', card.notes]];
   return {
-    detail: cardMetadata({ title: card.title, airline, aircraft: label, year: card.published_year, image }),
+    detail: cardMetadata({ title: card.title, airline, aircraft: label, year: card.published_year, revision: card.revision, image }),
     // The JavaScript viewer already presents these fields in its Card info panel.
     fallback: '<article><h1>' + escape(card.title || 'Card info') + '</h1><dl>' + fields.filter(([, v]) => v)
       .map(([k, v]) => '<dt>' + k + '</dt><dd>' + escape(v) + '</dd>').join('') + '</dl></article>',

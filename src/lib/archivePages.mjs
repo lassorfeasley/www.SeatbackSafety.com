@@ -30,11 +30,12 @@ export function pageMetadata(path, detail = {}) {
   };
 }
 
-/** @param {{title?: string|null, airline?: string|null, year?: number|null, aircraft?: string|null, image?: string|null}} card */
+/** @param {{title?: string|null, airline?: string|null, year?: number|null, revision?: string|null, aircraft?: string|null, image?: string|null}} card */
 export function cardMetadata(card) {
+  const revision = card.revision?.trim();
   return {
     label: card.title || undefined,
-    description: [card.title, card.airline, card.aircraft, card.year].filter(Boolean).join(' · ') || undefined,
+    description: [card.title, card.airline, card.aircraft, card.year, revision && 'Revision ' + revision].filter(Boolean).join(' · ') || undefined,
     image: card.image || undefined,
   };
 }

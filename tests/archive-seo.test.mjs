@@ -6,7 +6,7 @@ import { renderPage, resolvePage, sitemap } from '../server/archive.mjs';
 const id = '01234567-89ab-cdef-0123-456789abcdef';
 const draft = { id: 'f' + id.slice(1), card_mode: 'structured', card_sides: [] };
 const card = {
-  id, title: 'A & B <1970>', published_year: 1970, airlines: { name: 'Example Air' },
+  id, title: 'A & B <1970>', published_year: 1970, revision: 'Code A & B', airlines: { name: 'Example Air' },
   card_mode: 'structured', cover_side: 'front', cover_spread_index: 0,
   card_sides: [{ side: 'front', card_panels: [{ panel_index: 0, panel_images: [{ variant: 'full' }] }] }],
   card_aircraft: [], card_languages: [], language: 'English',
@@ -19,6 +19,7 @@ test('all clients receive escaped card facts, a canonical link and the app entry
   const html = renderPage(template, path, await resolvePage(path, db));
   assert.match(html, /<noscript><article><h1>A &amp; B &lt;1970&gt;<\/h1>/);
   assert.match(html, /<dd>Example Air<\/dd>/);
+  assert.match(html, /name="description" content="[^"]*Revision Code A &amp; B"/);
   assert.ok(html.includes('rel="canonical" href="https://www.seatbacksafety.com' + path + '"'));
   assert.match(html, /property="og:image" content="https:\/\/example.org\/og.jpg"/);
   assert.match(html, /<script type="module"/);
