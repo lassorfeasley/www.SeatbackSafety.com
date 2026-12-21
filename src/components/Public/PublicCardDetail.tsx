@@ -1,3 +1,4 @@
+import { hasInitialArchiveContent, InitialArchiveContent } from './InitialArchiveContent';
 import { updateMetadata } from '@/lib/routeMetadata';
 import { cardMetadata } from '@/lib/archivePages.mjs';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
@@ -294,6 +295,10 @@ export const PublicCardDetail: React.FC = () => {
       el.removeEventListener('touchcancel', onTouchEnd);
     };
   }, [showLightbox]);
+
+  if ((loading || error || !card) && hasInitialArchiveContent('/cards/' + id)) {
+    return <InitialArchiveContent />;
+  }
 
   if (loading) {
     return (

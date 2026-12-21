@@ -17,13 +17,30 @@ test('all clients receive escaped card facts, a canonical link and the app entry
   const template = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   const path = '/cards/' + id;
   const html = renderPage(template, path, await resolvePage(path, db));
-  assert.match(html, /<noscript><article><h1>A &amp; B &lt;1970&gt;<\/h1>/);
+  assert.match(html, /<div id="root"><article><h1>A &amp; B &lt;1970&gt;<\/h1>/);
   assert.match(html, /<dd>Example Air<\/dd>/);
   assert.match(html, /name="description" content="[^"]*Revision Code A &amp; B"/);
   assert.ok(html.includes('rel="canonical" href="https://www.seatbacksafety.com' + path + '"'));
   assert.match(html, /property="og:image" content="https:\/\/example.org\/og.jpg"/);
   assert.match(html, /<script type="module"/);
   assert.doesNotMatch(html, /http-equiv="refresh"/i);
+});
+
+test('collection HTML links only matching, published cards before JavaScript runs', async () => {
+  const manufacturer = { name: 'de Havilland' };
+  const aircraft = { name: 'Dash 8', aircraft_manufacturers: manufacturer };
+  const published = { ...card, created_at: '2026-01-01', card_aircraft: [{ aircraft_models: aircraft }] };
+  for (const section of ['airlines', 'manufacturers']) {
+    const result = await resolvePage('/' + section + '/' + id, { rows: async (table, params) => {
+      if (table !== 'safety_cards') return [manufacturer];
+      if (params.id) return [];
+      if (section === 'airlines') assert.equal(params.airline_id, 'eq.' + id);
+      return [published, { ...published, id: draft.id, wizard_step: 2 }];
+    } });
+    assert.ok(result.fallback.includes('href="/cards/' + id + '"'));
+    assert.ok(result.fallback.includes('alt="A &amp; B &lt;1970&gt;"'));
+    assert.ok(!result.fallback.includes(draft.id));
+  }
 });
 
 test('missing records, unpublished records, lookup failures and private routes stay distinct', async () => {

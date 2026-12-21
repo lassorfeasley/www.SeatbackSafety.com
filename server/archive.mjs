@@ -1,13 +1,13 @@
 import { browsePages, cardMetadata, decades, origin, pageMetadata } from '../src/lib/archivePages.mjs';
 
 const tables = { cards: 'safety_cards', airlines: 'airlines', manufacturers: 'aircraft_manufacturers' };
-const coverFields = 'id,card_mode,cover_side,cover_spread_index,card_sides(side,card_panels(panel_index,panel_images(variant)))';
+const coverFields = 'id,wizard_step,card_mode,cover_side,cover_spread_index,card_sides(side,card_panels(panel_index,panel_images(variant)))';
 const modelFields = 'name,aircraft_manufacturers(name)';
 const variantFields = 'name,aircraft_models(' + modelFields + ')';
+const aircraftFields = 'aircraft_variants(' + variantFields + '),card_aircraft(sort_order,aircraft_variants(' + variantFields + '),aircraft_models(' + modelFields + '))';
 const selects = {
   cards: [coverFields, 'title,published_year,revision,language,notes,airlines(name),card_languages(language,sort_order)',
-    'aircraft_variants(' + variantFields + ')',
-    'card_aircraft(sort_order,aircraft_variants(' + variantFields + '),aircraft_models(' + modelFields + '))'].join(','),
+    aircraftFields].join(','),
   airlines: 'name,description', manufacturers: 'name,country',
 };
 
@@ -34,25 +34,31 @@ export function publicDatabase(env) {
 
 // Mirrors the cover-image fallback in fetchCards, including legacy cards.
 export function inPublicGallery(card) {
+  if (card.wizard_step) return false;
   return card.card_mode === 'unstructured' || card.card_sides.some(side =>
     side.card_panels.some(panel => panel.panel_images.some(image =>
       image.variant === 'thumbnail' || (side.side === card.cover_side && panel.panel_index === card.cover_spread_index))));
 }
 
-async function listPublicPaths(db, section) {
-  const paths = [];
+async function* pagedRows(db, section, query) {
   // Keyset pagination also works when PostgREST imposes a smaller page size.
   let cursor;
   for (;;) {
-    const params = { select: section === 'cards' ? coverFields : 'id', order: 'id.asc', limit: '200' };
+    const params = { ...query, order: 'id.asc', limit: '200' };
     if (cursor) params.id = 'gt.' + cursor;
     const rows = await db.rows(tables[section], params);
-    if (!rows.length) return paths;
-    for (const row of rows) {
-      if (section !== 'cards' || inPublicGallery(row)) paths.push('/' + section + '/' + row.id);
-    }
+    if (!rows.length) return;
+    yield* rows;
     cursor = rows.at(-1).id;
   }
+}
+
+async function listPublicPaths(db, section) {
+  const paths = [];
+  for await (const row of pagedRows(db, section, { select: section === 'cards' ? coverFields : 'id' })) {
+    if (section !== 'cards' || inPublicGallery(row)) paths.push('/' + section + '/' + row.id);
+  }
+  return paths;
 }
 
 function escape(value) {
@@ -75,14 +81,18 @@ export async function sitemap(db) {
     + entries.join('\n') + '\n</urlset>';
 }
 
-function cardPage(card, image) {
+function aircraftLabel(card) {
   const aircraft = card.card_aircraft.length ? card.card_aircraft.sort((a, b) => a.sort_order - b.sort_order)
     : [{ aircraft_variants: card.aircraft_variants }];
-  const label = aircraft.map(entry => {
+  return aircraft.map(entry => {
     const variant = entry.aircraft_variants;
     const model = variant?.aircraft_models || entry.aircraft_models;
     return [model?.aircraft_manufacturers?.name, model?.name, variant?.name].filter(Boolean).join(' ');
   }).filter(Boolean).join(', ');
+}
+
+function cardPage(card, image) {
+  const label = aircraftLabel(card);
   const languages = card.card_languages.length
     ? card.card_languages.sort((a, b) => a.sort_order - b.sort_order).map(row => row.language)
     : (card.language || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -97,9 +107,31 @@ function cardPage(card, image) {
   };
 }
 
+async function collectionPage(section, id, row, db) {
+  const isAirline = section === 'airlines';
+  const query = { select: coverFields + ',title,created_at' };
+  if (!isAirline) query.select += ',' + aircraftFields;
+  if (isAirline) query.airline_id = 'eq.' + id;
+  const cards = [];
+  for await (const card of pagedRows(db, 'cards', query)) {
+    if (!inPublicGallery(card)) continue;
+    if (!isAirline && !aircraftLabel(card).toLowerCase().includes(row.name.toLowerCase())) continue;
+    cards.push(card);
+  }
+  cards.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const tiles = cards.map(card => '<a href="/cards/' + escape(card.id) + '"><img class="aspect-square w-full object-cover" loading="lazy" src="/card-covers/'
+    + escape(card.id) + '.jpg" alt="' + escape(card.title || 'Safety card') + '"></a>');
+  const description = isAirline ? row.description : [row.name, row.country].filter(Boolean).join(' · ');
+  return {
+    detail: { label: row.name, description },
+    fallback: '<article class="max-w-6xl mx-auto px-6 py-10"><h1>' + escape(row.name) + '</h1>'
+      + (isAirline && row.description ? '<p>' + escape(row.description) + '</p>' : '')
+      + '<div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">' + tiles.join('') + '</div></article>',
+  };
+}
+
 export async function resolvePage(path, db) {
   if (browsePages.has(path)) return {};
-  if (['/archive', '/legacy'].includes(path)) return { detail: { label: 'Seatback Safety', description: "Lassor’s personal collection of airline seatback safety procedure cards." } };
   if (path === '/search' || /^\/admin(?:\/|$)/.test(path)) return { noindex: true };
   const match = /^\/(cards|decades|airlines|manufacturers)\/([^/]+)$/.exec(path);
   if (!match) return { status: 404 };
@@ -109,7 +141,7 @@ export async function resolvePage(path, db) {
   const [row] = await db.rows(tables[section], { select: selects[section], id: 'eq.' + id, limit: '1' });
   if (!row) return { status: 404 };
   if (section === 'cards') return inPublicGallery(row) ? cardPage(row, db.image(id)) : { noindex: true };
-  return { detail: { label: row.name, description: section === 'airlines' ? row.description : [row.name, row.country].filter(Boolean).join(' · ') } };
+  return collectionPage(section, id, row, db);
 }
 
 export function renderPage(template, path, page) {
@@ -123,5 +155,5 @@ export function renderPage(template, path, page) {
     .replace(/<link rel="canonical" href="[^"]*"/, () => '<link rel="canonical" href="' + escape(meta.canonical) + '"')
     .replace(/(<meta (?:property|name)="([^"]+)" content=")[^"]*"/g,
       (tag, prefix, name) => Object.hasOwn(values, name) ? prefix + escape(values[name]) + '"' : tag)
-    .replace('<div id="root"></div>', () => '<div id="root">' + (page.fallback ? '<noscript>' + page.fallback + '</noscript>' : '') + '</div>');
+    .replace('<div id="root"></div>', () => '<div id="root">' + (page.fallback || '') + '</div>');
 }

@@ -3,6 +3,7 @@
     "api/archive.mjs": { "includeFiles": "dist/index.html" }
   },
   "routes": [
+    { "src": "^/(?:legacy|archive)/?$", "status": 308, "headers": { "Location": "/" } },
     { "handle": "filesystem" },
     {
       "src": "/card-covers/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.jpg$",

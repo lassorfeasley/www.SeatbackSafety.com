@@ -1,3 +1,4 @@
+import { initialArticleHasCards, hasInitialArchiveContent, InitialArchiveContent } from './InitialArchiveContent';
 import { updateMetadata } from '@/lib/routeMetadata';
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
@@ -48,6 +49,10 @@ export const PublicManufacturerDetail: React.FC = () => {
     setBreadcrumbs(crumbs);
     return () => clearBreadcrumbs();
   }, [manufacturer, setBreadcrumbs, clearBreadcrumbs]);
+
+  if ((loading || !manufacturer || (cards.length === 0 && initialArticleHasCards)) && hasInitialArchiveContent('/manufacturers/' + id)) {
+    return <InitialArchiveContent />;
+  }
 
   if (loading) {
     return (

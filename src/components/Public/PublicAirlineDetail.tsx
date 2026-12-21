@@ -1,3 +1,4 @@
+import { initialArticleHasCards, hasInitialArchiveContent, InitialArchiveContent } from './InitialArchiveContent';
 import { updateMetadata } from '@/lib/routeMetadata';
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
@@ -44,6 +45,10 @@ export const PublicAirlineDetail: React.FC = () => {
     setBreadcrumbs(crumbs);
     return () => clearBreadcrumbs();
   }, [airline, setBreadcrumbs, clearBreadcrumbs]);
+
+  if ((loading || !airline || (cards.length === 0 && initialArticleHasCards)) && hasInitialArchiveContent('/airlines/' + id)) {
+    return <InitialArchiveContent />;
+  }
 
   if (loading) {
     return (
