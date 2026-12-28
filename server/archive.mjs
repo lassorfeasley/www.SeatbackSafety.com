@@ -53,12 +53,26 @@ async function* pagedRows(db, section, query) {
   }
 }
 
-async function listPublicPaths(db, section) {
+async function publicRecordPaths(db) {
   const paths = [];
-  for await (const row of pagedRows(db, section, { select: section === 'cards' ? coverFields : 'id' })) {
-    if (section !== 'cards' || inPublicGallery(row)) paths.push('/' + section + '/' + row.id);
+  const labels = new Set();
+  for await (const card of pagedRows(db, 'cards', { select: coverFields + ',' + aircraftFields })) {
+    if (!inPublicGallery(card)) continue;
+    paths.push('/cards/' + card.id);
+    labels.add(aircraftLabel(card).toLowerCase());
+  }
+  for await (const row of pagedRows(db, 'airlines', { select: 'id' })) {
+    paths.push('/airlines/' + row.id);
+  }
+  const aircraft = [...labels];
+  for await (const row of pagedRows(db, 'manufacturers', { select: 'id,name' })) {
+    if (aircraft.some(label => matchesManufacturer(label, row.name))) paths.push('/manufacturers/' + row.id);
   }
   return paths;
+}
+
+function matchesManufacturer(lowercaseLabel, name) {
+  return lowercaseLabel.includes(name.toLowerCase());
 }
 
 function escape(value) {
@@ -66,8 +80,8 @@ function escape(value) {
 }
 
 export async function sitemap(db) {
-  const groups = await Promise.all(Object.keys(tables).map(section => listPublicPaths(db, section)));
-  const paths = [...browsePages.keys(), ...decades.map(d => '/decades/' + d), ...groups.flat()];
+  const records = await publicRecordPaths(db);
+  const paths = [...browsePages.keys(), ...decades.map(d => '/decades/' + d), ...records];
   const entries = paths.map(path => {
     let image = '';
     if (path.startsWith('/cards/')) {
@@ -115,7 +129,7 @@ async function collectionPage(section, id, row, db) {
   const cards = [];
   for await (const card of pagedRows(db, 'cards', query)) {
     if (!inPublicGallery(card)) continue;
-    if (!isAirline && !aircraftLabel(card).toLowerCase().includes(row.name.toLowerCase())) continue;
+    if (!isAirline && !matchesManufacturer(aircraftLabel(card).toLowerCase(), row.name)) continue;
     cards.push(card);
   }
   cards.sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -123,6 +137,7 @@ async function collectionPage(section, id, row, db) {
     + escape(card.id) + '.jpg" alt="' + escape(card.title || 'Safety card') + '"></a>');
   const description = isAirline ? row.description : [row.name, row.country].filter(Boolean).join(' · ');
   return {
+    noindex: !isAirline && cards.length === 0,
     detail: { label: row.name, description },
     fallback: '<article class="max-w-6xl mx-auto px-6 py-10"><h1>' + escape(row.name) + '</h1>'
       + (isAirline && row.description ? '<p>' + escape(row.description) + '</p>' : '')

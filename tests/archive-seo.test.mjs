@@ -37,6 +37,7 @@ test('collection HTML links only matching, published cards before JavaScript run
       if (section === 'airlines') assert.equal(params.airline_id, 'eq.' + id);
       return [published, { ...published, id: draft.id, wizard_step: 2 }];
     } });
+    assert.equal(result.noindex, false);
     assert.ok(result.fallback.includes('href="/cards/' + id + '"'));
     assert.ok(result.fallback.includes('alt="A &amp; B &lt;1970&gt;"'));
     assert.ok(!result.fallback.includes(draft.id));
@@ -44,6 +45,9 @@ test('collection HTML links only matching, published cards before JavaScript run
 });
 
 test('missing records, unpublished records, lookup failures and private routes stay distinct', async () => {
+  const empty = await resolvePage('/manufacturers/' + id, { rows: async table => table === 'safety_cards' ? [] : [{ name: 'BAe' }] });
+  assert.equal(empty.noindex, true);
+  assert.ok(empty.fallback.includes('<h1>BAe</h1>'));
   assert.equal((await resolvePage('/cards/' + id, { rows: async () => [] })).status, 404);
   assert.deepEqual(await resolvePage('/cards/' + id, { rows: async () => [draft] }), { noindex: true });
   await assert.rejects(resolvePage('/cards/' + id, { rows: async () => { throw Error('timeout'); } }));
@@ -54,13 +58,14 @@ test('missing records, unpublished records, lookup failures and private routes s
 
 test('sitemap paginates through public records and skips unpublished cards', async () => {
   const xml = await sitemap({ rows: async (table, params) => {
-    if (table !== 'safety_cards') return params.id ? [] : [{ id }];
-    if (!params.id) return [card];
+    if (table !== 'safety_cards') return params.id ? [] : [{ id, name: 'Fokker' }, ...(table === 'aircraft_manufacturers' ? [{ id: 'empty', name: 'BAe' }] : [])];
+    if (!params.id) return [{ ...card, card_aircraft: [{ aircraft_models: { name: 'F-100', aircraft_manufacturers: { name: 'Fokker' } } }] }];
     if (params.id === 'gt.' + id) return [draft];
     return [];
   } });
   for (const section of ['cards', 'airlines', 'manufacturers']) assert.ok(xml.includes('/' + section + '/' + id));
   assert.ok(!xml.includes(draft.id));
+  assert.ok(!xml.includes('/manufacturers/empty'));
   assert.ok(xml.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'));
   const coverPath = '/card-covers/' + id + '.jpg';
   assert.ok(xml.includes('/cards/' + id + '</loc><image:image><image:loc>https://www.seatbacksafety.com' + coverPath + '</image:loc></image:image></url>'));
